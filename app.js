@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.9.0';
+  var APP_VERSION = '2.9.1';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -378,6 +378,7 @@
       var d = emptyData();
       Object.keys(d).forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
       if (r.allQuotes) d.allQuotes = r.allQuotes;
+      if (r.quoteLog) d.quoteLog = r.quoteLog;
       S.data = d;
       sset('data', S.data);
     }
@@ -3353,7 +3354,21 @@
       var txt = h('textarea', { maxlength: '300', placeholder: 'למשל: הוי מקבל את כל האדם בסבר פנים יפות', 'aria-label': 'המשפט' });
       var src = h('input', { type: 'text', maxlength: '80', placeholder: 'מקור (לא חובה), למשל: אבות א, טו', 'aria-label': 'מקור' });
       var days = 1;
-      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: active ? 'משפט חדש (יחליף את הנוכחי)' : 'המשפט' }), txt]));
+      // משפט שכבר פורסם: "כבר פורסם ב..." (בלי להבדיל בניקוד, פיסוק ורווחים; גם חלק ממשפט שפורסם)
+      var qlog = (S.data.quoteLog || []).slice().sort(function (a, b) { return (b.at || '').localeCompare(a.at || ''); });
+      var qn = function (x) { return norm(x).replace(/[^\u05d0-\u05eaa-z0-9]+/g, ' ').trim(); };
+      var pubDay = function (iso) { var d = new Date(iso); return 'ביום ' + DAYS[d.getDay()] + ' ' + d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear(); };
+      var warn = h('div', { class: 'msg warn quote-dup hidden' });
+      var checkDup = function () {
+        var v = qn(txt.value);
+        var hits = v.length < 4 ? [] : qlog.filter(function (q) { var o = qn(q.text); return o === v || (Math.min(o.length, v.length) >= 15 && (o.indexOf(v) >= 0 || v.indexOf(o) >= 0)); });
+        warn.classList.toggle('hidden', !hits.length);
+        if (!hits.length) return;
+        warn.textContent = '⚠ המשפט הזה כבר פורסם ' + (hits.length > 1 ? hits.length + ' פעמים: ' : '') + hits.map(function (q) { return pubDay(q.at); }).join(', ') +
+          (qn(hits[0].text) !== v ? ' – "' + hits[0].text + '"' : '');
+      };
+      txt.addEventListener('input', checkDup);
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: active ? 'משפט חדש (יחליף את הנוכחי)' : 'המשפט' }), txt, warn]));
       el.appendChild(h('div', { class: 'field' }, src));
       el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'כמה זמן להציג' }),
         optChips([[1, 'היום'], [2, 'היום ומחר'], [3, '3 ימים'], [7, 'שבוע']], days, function (v) { days = v; })]));
@@ -3370,6 +3385,13 @@
       } });
       el.appendChild(h('div', { class: 'actions' }, go));
       el.appendChild(h('p', { class: 'small', text: 'המשפט מופיע בראש המסך "שלי" אצל כולם, ונעלם מעצמו בסוף הזמן שבחרתם.' }));
+      if (qlog.length) { // פורסמו לאחרונה – לחיצה ממלאת את המשפט (לפרסום שוב)
+        el.appendChild(h('div', { class: 'sec' }, [h('span', { text: '📜 פורסמו לאחרונה' })]));
+        el.appendChild(h('div', { class: 'quote-recent' }, qlog.slice(0, 8).map(function (q) {
+          return h('button', { class: 'qr-row', type: 'button', onclick: function () { txt.value = q.text; src.value = q.source || ''; checkDup(); txt.focus(); } }, [
+            h('span', { class: 'qr-date', text: pubDay(q.at).replace('ביום ', '') }), h('span', { class: 'qr-text', text: q.text })]);
+        })));
+      }
     };
   }
 
