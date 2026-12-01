@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.8.0';
+  var APP_VERSION = '2.9.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -116,9 +116,13 @@
   function taskDay(t) { var a = t.dueDate || '', b = remindDay(t); return !a ? b : !b ? a : (a < b ? a : b); }
   function isFuture(t) { var d = taskDay(t); return !!d && d > today(); }
   /** כמה זמן המשימה פתוחה. short: סימן קצר לכרטיס ("⏳ 3 י׳"), ריק כשנפתחה היום. */
+  /** כמה ימים המשימה פתוחה: מיום היצירה, או – אם נקבע/נדחה לה יום מאוחר יותר – מהיום שנקבע (בקשת דוד, 1.12). */
   function ageInfo(t) {
-    var n = dayDiff(isoDay(t.createdAt) || today(), today());
-    return { n: n, text: n <= 0 ? 'נפתחה היום' : 'פתוחה ' + daysWord(n), short: n <= 0 ? '' : '⏳ ' + n + ' י׳', cls: n >= 7 ? 'age-red' : n >= 3 ? 'age-orange' : '' };
+    var created = isoDay(t.createdAt) || today(), from = created, d = taskDay(t);
+    if (d && d > from) from = d;
+    var n = dayDiff(from, today());
+    var text = n <= 0 ? (from === created ? 'נפתחה היום' : '') : 'פתוחה ' + daysWord(n) + (from === created ? '' : ' (מאז ' + shortDate(from) + ')');
+    return { n: n, text: text, short: n <= 0 ? '' : '⏳ ' + n + ' י׳', cls: n >= 7 ? 'age-red' : n >= 3 ? 'age-orange' : '' };
   }
   function whenShort(iso) {
     if (!iso) return '';
@@ -867,6 +871,8 @@
   // משפטי השראה מושבתים כרגע לפי החלטת דוד (16.11). המשפטים נשמרים בשרת; כדי להחזיר: true
   var SHOW_QUOTES = false;
   function todayQuote() {
+    var mq = S.data.settings && S.data.settings.quote; // משפט שהמנהל פרסם לזמן מוגבל
+    if (mq && mq.text && mq.until >= today()) return mq;
     if (!SHOW_QUOTES) return null;
     var q = S.data.quotes || [];
     if (!q.length) return null;
@@ -1393,7 +1399,7 @@
       if (t.status === 'rejected') meta.appendChild(chip('✗ לא התקבלה: ' + t.reason, 'late'));
       if (t.status === 'returned') meta.appendChild(chip('↩ הוחזרה: ' + t.reason, 'late'));
     }
-    if (t.status === 'open') { var a = ageInfo(t); if (a.short) { var ac = chip(a.short, a.cls); ac.title = a.text; ac.setAttribute('aria-label', a.text); meta.appendChild(ac); } }
+    if (t.status === 'open' && !(t.dueDate && t.dueDate < td)) { var a = ageInfo(t); if (a.short) { var ac = chip(a.short, a.cls); ac.title = a.text; ac.setAttribute('aria-label', a.text); meta.appendChild(ac); } }
     if (t.status === 'done' && mode !== 'mine') {
       var took = dayDiff(isoDay(t.createdAt), isoDay(t.doneAt));
       meta.appendChild(chip('✓ בוצעה ' + whenShort(t.doneAt) + (mode === 'history' ? ' · ' + (took <= 0 ? 'באותו יום' : 'תוך ' + daysWord(took)) : ''), 'okc'));
@@ -1751,7 +1757,7 @@
         var bits = [t.priority === 'high' ? '🔴 דחוף' : t.priority === 'low' ? '⚪ לא דחוף' : '🟡 רגיל'];
         if (t.status === 'pending') bits.push(acceptLate(t) ? '⏰ עבר יום ועדיין לא אושרה' : 'ממתינה לאישור');
         if (t.dueDate) bits.push(dueLabel(t.dueDate).text + ' (' + shortDate(t.dueDate) + ')');
-        if (t.status === 'open') bits.push(ageInfo(t).text);
+        if (t.status === 'open' && ageInfo(t).text) bits.push(ageInfo(t).text);
         status = bits.join(' · ');
       }
       el.appendChild(h('div', { class: 'status-line', text: status }));
@@ -3325,6 +3331,48 @@
     };
   }
 
+  /** מנהל: משפט השראה שמופיע לכל הצוות בראש "שלי" לזמן שנבחר, ואז נעלם עד הפעם הבאה. */
+  function quoteNowSheet() {
+    return function (el) {
+      sheetHead(el, '💬 משפט השראה לצוות');
+      var cur = S.data.settings && S.data.settings.quote;
+      var active = cur && cur.text && cur.until >= today();
+      if (active) {
+        var rm = h('button', { class: 'btn danger', type: 'button', text: 'הסרה עכשיו', onclick: function () {
+          busy(rm, true, 'מסיר…');
+          api('quoteSet', { text: '' }).then(function (r) {
+            busy(rm, false);
+            if (!r.ok) { if (r.error === 'auth') lostLogin(); else toast(errText(r)); return; }
+            takeSnapshot(r); closeSheet(); toast('המשפט הוסר');
+          });
+        } });
+        el.appendChild(h('div', { class: 'box quote-now' }, [h('div', { class: 'small', text: 'מוצג עכשיו לכל הצוות, עד יום ' + DAYS[dateOf(cur.until).getDay()] + ' ' + shortDate(cur.until) + ':' }),
+          h('div', { class: 'quote' }, [h('span', { class: 'qt', text: '״' + cur.text + '״' }), cur.source ? h('span', { class: 'qs', text: ' (' + cur.source + ')' }) : null]),
+          h('div', { class: 'actions' }, rm)]));
+      }
+      var txt = h('textarea', { maxlength: '300', placeholder: 'למשל: הוי מקבל את כל האדם בסבר פנים יפות', 'aria-label': 'המשפט' });
+      var src = h('input', { type: 'text', maxlength: '80', placeholder: 'מקור (לא חובה), למשל: אבות א, טו', 'aria-label': 'מקור' });
+      var days = 1;
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: active ? 'משפט חדש (יחליף את הנוכחי)' : 'המשפט' }), txt]));
+      el.appendChild(h('div', { class: 'field' }, src));
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'כמה זמן להציג' }),
+        optChips([[1, 'היום'], [2, 'היום ומחר'], [3, '3 ימים'], [7, 'שבוע']], days, function (v) { days = v; })]));
+      var go = h('button', { class: 'btn block', type: 'button', text: '📣 פרסום לכל הצוות', onclick: function () {
+        var v = txt.value.trim();
+        if (!v) { toast('צריך לכתוב משפט'); txt.focus(); return; }
+        busy(go, true, 'מפרסם…');
+        api('quoteSet', { text: v, source: src.value.trim(), days: days }).then(function (r) {
+          busy(go, false);
+          if (!r.ok) { if (r.error === 'auth') lostLogin(); else toast(errText(r)); return; }
+          takeSnapshot(r); closeSheet();
+          toast('המשפט יוצג לכל הצוות' + (days === 1 ? ' היום' : ' עד ' + shortDate(r.settings && r.settings.quote ? r.settings.quote.until : today())) + ' ✓');
+        });
+      } });
+      el.appendChild(h('div', { class: 'actions' }, go));
+      el.appendChild(h('p', { class: 'small', text: 'המשפט מופיע בראש המסך "שלי" אצל כולם, ונעלם מעצמו בסוף הזמן שבחרתם.' }));
+    };
+  }
+
   function settingsSheet() {
     return function (el) {
       sheetHead(el, 'הגדרות');
@@ -3338,6 +3386,7 @@
       var links = h('div', { class: 'actions' });
       links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '🔁 משימות חוזרות', onclick: function () { openSheet(seriesListSheet()); } }));
       links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '📅 ייבוא מהיומן', onclick: function () { openSheet(calImportSheet()); } }));
+      if (isMgr()) links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '💬 משפט השראה', onclick: function () { openSheet(quoteNowSheet()); } }));
       if (isMgr() && SHOW_QUOTES) links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '💬 משפטי השראה', onclick: function () { openSheet(quotesSheet()); } }));
       el.appendChild(links);
       el.appendChild(h('div', { class: 'box' }, [
