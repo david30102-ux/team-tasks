@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.10.0';
+  var APP_VERSION = '2.11.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -370,7 +370,12 @@
     });
   }
 
-  function tick() { if (!S.token) return; if (S.outbox.length) flush(); else sync(); }
+  function tick() {
+    if (!S.token) return;
+    if (isScoped()) { CLEAN.tick(); return; } // עובד ניקיון / עמדה: אין משימות
+    if (S.outbox.length) flush(); else sync();
+    if (S.tab === 'clean' && window.CLEAN) CLEAN.tick();
+  }
 
   function takeSnapshot(r) {
     if (r.me) { S.me = r.me; sset('me', S.me); }
@@ -397,6 +402,7 @@
   function clearLocal() {
     S.token = ''; S.me = null; S.data = emptyData(); S.seen = null; S.meet = null; S.ups = [];
     ['token', 'me', 'data', 'seen', 'meet', 'ups', 'pushToken', 'pushAt'].forEach(sdel);
+    if (window.CLEAN) CLEAN.clear();
     idbClear();
     while (stack.length) stack.pop();
     showTop();
@@ -699,11 +705,16 @@
     $('login').classList.add('hidden');
     $('app').classList.remove('hidden');
     $('who').textContent = S.me.name;
+    var sc = isScoped();
+    document.body.classList.toggle('scoped', sc);
+    document.querySelector('.top .brandname').textContent = sc ? 'ניקיון' : 'משימות';
+    if (sc) { CLEAN.renderScoped(); renderSync(); refreshSheet(); return; } // עובד ניקיון / עמדה: רק מסך הניקיון
     renderTabs();
     renderView();
     renderSync();
     refreshSheet();
   }
+  function isScoped() { return !!(S.me && S.me.scope) && !!window.CLEAN; }
 
   function renderSync() {
     var el = $('syncState');
@@ -734,6 +745,7 @@
       tabs.push(['w:' + u.id, '👤 ' + firstName(u.name), n]);
     });
     if (isMgr()) tabs.push(['team', 'צוות', 0]);
+    if (S.me.cleanAdmin && window.CLEAN) tabs.push(['clean', '🧹 ניקיון', CLEAN.badge()]);
     tabs.push(['history', 'היסטוריה', 0]);
     if (!tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine';
     var nav = $('tabs');
@@ -753,8 +765,10 @@
     var keep = histKeep();
     searchBar();
     el.textContent = '';
+    $('fab').classList.toggle('hidden', S.tab === 'clean');
     var q = (LQ[S.tab] || '').trim();
-    if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
+    if (S.tab === 'clean') CLEAN.view(el);
+    else if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
     else if (S.tab.indexOf('w:') === 0) viewWorker(el, S.tab.slice(2));
     else if (S.tab === 'given') viewGiven(el);
     else if (S.tab === 'team' && isMgr()) viewTeam(el);
@@ -3575,14 +3589,17 @@
         class: 'danger-link', type: 'button', text: 'יציאה מהמכשיר הזה', onclick: function () {
           var warn = (S.outbox.length || S.ups.length) ? '\nשימו לב: יש שינויים או קבצים שעוד לא נשמרו בשרת, והם יימחקו.' : '';
           if (!window.confirm('לצאת מהאפליקציה במכשיר הזה?' + warn)) return;
-          api('logout', { pushToken: sget('pushToken', '') });
-          S.outbox = []; sset('outbox', []);
-          clearLocal();
-          showLogin('יצאתם מהמכשיר. אפשר להיכנס שוב עם מספר הטלפון והקוד האישי.');
+          logoutHere();
         }
       }));
       el.appendChild(h('p', { class: 'small', text: 'גרסה ' + APP_VERSION }));
     };
+  }
+  function logoutHere() {
+    api('logout', { pushToken: sget('pushToken', '') });
+    S.outbox = []; sset('outbox', []);
+    clearLocal();
+    showLogin('יצאתם מהמכשיר. אפשר להיכנס שוב עם מספר הטלפון והקוד האישי.');
   }
 
   // ================================================================ כניסה
@@ -3708,8 +3725,11 @@
     L = { step: 'code', code: '', name: '', needPhone: false, here: false };
     derive();
     render();
-    sync(true).then(function () { checkHash(); checkShare(); });
-    refreshPush();
+    if (isScoped()) CLEAN.load(true); // עובד ניקיון / עמדה: בלי משימות ובלי התראות
+    else {
+      sync(true).then(function () { checkHash(); checkShare(); });
+      refreshPush();
+    }
     toast('ברוכים הבאים, ' + S.me.name + '!');
   }
 
@@ -3817,9 +3837,16 @@
   function init() {
     if (S.outbox.length && sget('outboxOwner', null) !== (S.me && S.me.id)) { S.outbox = []; sset('outbox', []); }
     if (S.token && !S.seen) { S.seen = { base: new Date().toISOString(), t: {} }; sset('seen', S.seen); }
+    if (window.CLEAN) CLEAN.setup({ // מעקב ניקיון (clean.js) מקבל את הכלים של האפליקציה
+      h: h, $: $, api: api, sget: sget, sset: sset, sdel: sdel, rid: rid, S: S,
+      openSheet: openSheet, closeSheet: closeSheet, sheetHead: sheetHead, toast: toast, busy: busy, errText: errText, copyText: copyText,
+      today: today, addDays: addDays, dateOf: dateOf, dayDiff: dayDiff, shortDate: shortDate, hebDate: hebDate, DAYS: DAYS,
+      render: render, lostLogin: lostLogin, logout: logoutHere, firstName: firstName, prettyPhone: prettyPhone,
+      installBox: installBox, checkForUpdate: checkForUpdate, APP_URL: APP_URL, version: APP_VERSION
+    });
     derive();
     $('fab').addEventListener('click', function () { openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null)); });
-    $('btnSettings').addEventListener('click', function () { openSheet(settingsSheet()); });
+    $('btnSettings').addEventListener('click', function () { openSheet(isScoped() ? CLEAN.settingsSheet() : settingsSheet()); });
     $('syncState').addEventListener('click', function () {
       if (S.outbox.length) { flush(); toast('מנסים לשמור שוב. השינויים שמורים בטלפון ולא יאבדו.'); }
       else { sync(true); processUploads(); }
@@ -3865,10 +3892,12 @@
     initSW();
     if (S.token) {
       tick();
-      processUploads();
-      refreshPush();
-      checkHash();
-      checkShare();
+      if (!isScoped()) {
+        processUploads();
+        refreshPush();
+        checkHash();
+        checkShare();
+      }
     }
     window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId }, ct: { vcard: parseVcard, intl: intlPhone, wa: waNumber, text: contactsText, share: checkShare } };
   }
