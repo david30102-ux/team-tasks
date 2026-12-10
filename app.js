@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.9.1';
+  var APP_VERSION = '2.10.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -795,14 +795,14 @@
     renderView();
   }
   function norm(s) { return String(s || '').toLowerCase().replace(/[֑-ׇ]/g, ''); } // בלי ניקוד וטעמים
-  /** תוצאות חיפוש: בשם, בהערה, בשם האחראי ובשם מי שנתן. כל המילים צריכות להופיע. */
+  /** תוצאות חיפוש: בשם, בהערה, בשם האחראי, בשם מי שנתן ובאנשי הקשר. כל המילים צריכות להופיע. */
   function viewSearch(el, q) {
     var me = S.me.id, words = norm(q).split(/\s+/).filter(Boolean);
     var hits = V.tasks.filter(function (t) {
       if (S.tab === 'mine' && t.assigneeId !== me) return false;
       if (S.tab === 'given' && (t.createdById !== me || t.assigneeId === me)) return false;
       if (S.tab.indexOf('w:') === 0 && t.assigneeId !== S.tab.slice(2)) return false;
-      var hay = norm(t.title + ' ' + (t.note || '') + ' ' + uname(t.assigneeId) + ' ' + uname(t.createdById));
+      var hay = norm(t.title + ' ' + (t.note || '') + ' ' + uname(t.assigneeId) + ' ' + uname(t.createdById) + ' ' + contactsText(t.contacts, true));
       return words.every(function (w) { return hay.indexOf(w) >= 0; });
     });
     var rank = { pending: 0, rejected: 0, returned: 0, open: 1, done: 2, cancelled: 3 };
@@ -1046,7 +1046,7 @@
             var day = taskDay(t), when = '—';
             if (day) when = day < td ? 'באיחור (' + shortDate(day) + ')' : day === td ? 'היום' : 'יום ' + DAYS[dateOf(day).getDay()] + ' ' + shortDate(day);
             if (t.remindAt && remindDay(t) === day) when += ' ' + timeOf(t.remindAt);
-            return { t: t.title, n: withNotes ? (t.note || '') : '', w: when, f: t.createdById !== u.id ? 'מאת ' + uname(t.createdById) : '' };
+            return { t: t.title, n: withNotes ? (t.note || '') : '', c: contactsText(t.contacts), w: when, f: t.createdById !== u.id ? 'מאת ' + uname(t.createdById) : '' };
           })
         };
       }),
@@ -1061,7 +1061,7 @@
       g.rows.forEach(function (r) {
         tb.appendChild(h('tr', {}, [
           h('td', { class: 'bx' }, h('span', { class: 'sq' })),
-          h('td', {}, [h('div', { class: 't', text: r.t }), r.n ? h('div', { class: 'n', text: r.n }) : null, r.f ? h('div', { class: 'm', text: r.f }) : null]),
+          h('td', {}, [h('div', { class: 't', text: r.t }), r.n ? h('div', { class: 'n', text: r.n }) : null, r.c ? h('div', { class: 'n', text: r.c }) : null, r.f ? h('div', { class: 'm', text: r.f }) : null]),
           h('td', { class: 'when', text: r.w }),
           h('td', { class: 'blank' })
         ]));
@@ -1407,6 +1407,7 @@
     }
     if (t.status === 'cancelled') meta.appendChild(chip('בוטלה', ''));
     if (t.note) meta.appendChild(chip('📝', ''));
+    if (t.contacts && t.contacts.length) meta.appendChild(chip('👤 ' + (t.contacts.length === 1 ? (t.contacts[0].name || t.contacts[0].phone).slice(0, 18) : t.contacts.length + ' אנשי קשר'), ''));
     var fl = (V.files[t.id] || []).concat(S.ups.filter(function (u) { return u.taskId === t.id; }));
     if (fl.some(function (f) { return f.kind === 'image'; })) meta.appendChild(chip('📷', ''));
     if (fl.some(function (f) { return f.kind === 'audio'; })) meta.appendChild(chip('🎤', ''));
@@ -1779,6 +1780,7 @@
       var ser = t.seriesId ? seriesById(t.seriesId) : null;
       if (t.seriesId) el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: '🔁 חוזרת: ' }), ser ? ruleText(ser.rule) : 'החזרה הופסקה']));
       if (t.note) el.appendChild(h('div', { class: 'note-box', text: t.note }));
+      if (t.contacts && t.contacts.length) el.appendChild(contactsView(t.contacts));
       if (V.pending[t.id]) el.appendChild(h('div', { class: 'msg bad', text: '⏳ השינוי האחרון עוד לא נשמר בשרת. הוא שמור בטלפון ויישלח כשיהיה חיבור.' }));
 
       // פעולות
@@ -2396,6 +2398,7 @@
       if (id && !t) { sheetHead(el, 'המשימה לא נמצאה'); return; }
       preset = preset || {};
       var st = { priority: t ? t.priority : 'normal', dueDate: t ? (t.dueDate || '') : '', files: (preset.files || []).slice(), source: preset.source || '' };
+      st.contacts = ((t ? t.contacts : preset.contacts) || []).slice(0, MAX_CONTACTS).map(function (c) { return { name: c.name || '', phone: c.phone || '' }; });
       sheetHead(el, t ? 'עריכת משימה' : 'משימה חדשה');
 
       // שם המשימה: תיבה שגדלה עם הטקסט (Enter = שמירה). הדבקה של כמה שורות: הראשונה לשם, השאר להערה.
@@ -2585,11 +2588,14 @@
       xbtn('⏰ תזכורת', remBox, function () { rem.open(); });
       if (rep) xbtn('🔁 חוזרת', repBox, function () { if (!rep.rule()) rep.pick('weekly'); });
       xbtn('📝 הערה', noteBox, function () { grow(note, noteMax()); note.focus(); });
+      var ctf = contactsField(st);
+      var ctBtn = xbtn('👤 איש קשר', ctf.el, function () { ctf.focus(); });
       var pickBtns = pickers(attach, 'opt').filter(function (x) { extras.appendChild(x); return x.tagName === 'BUTTON'; });
       el.appendChild(extras);
       el.appendChild(remBox);
       if (repBox) el.appendChild(repBox);
       el.appendChild(noteBox);
+      el.appendChild(ctf.el);
       el.appendChild(filesBoxEl);
       if (repBox) { // משימה חוזרת: בלי תאריך יעד, תזכורת וקבצים בודדים
         var syncRep = function () {
@@ -2598,6 +2604,8 @@
           remBox.classList.toggle('hidden', on || !extras.firstChild.classList.contains('on'));
           extras.firstChild.classList.toggle('hidden', on);
           pickBtns.forEach(function (b) { b.classList.toggle('hidden', on); });
+          ctBtn.classList.toggle('hidden', on);
+          ctf.el.classList.toggle('hidden', on || !ctBtn.classList.contains('on'));
           syncLater();
         };
         extras.children[1].addEventListener('click', syncRep);
@@ -2624,6 +2632,7 @@
         var v = title.value.trim();
         if (!v) { title.classList.add('err'); title.focus(); toast('צריך לכתוב מה צריך לעשות'); return; }
         var isRep = rep && !repBox.classList.contains('hidden') && rep.rule();
+        if (!isRep && !ctf.flush()) return; // מה שהוקלד בשדות איש הקשר ולא נוסף
         var targets = isMulti() ? multiIds.slice() : [sel.value];
         if (!targets.length) { toast('צריך לבחור לפחות עובד אחד'); return; }
         var personal = st.personal && canPersonal();
@@ -2646,6 +2655,7 @@
             var mid = rid();
             var mk = Object.assign({ id: mid }, fields, { assigneeId: uid });
             if (nAt) mk.notifyAt = nAt;
+            if (st.contacts.length) mk.contacts = st.contacts.slice();
             queue({ type: 'create', task: mk });
             st.files.forEach(function (a) { queueUpload(mid, Object.assign({}, a, { fid: rid() })); });
           });
@@ -2659,6 +2669,7 @@
           if (st.source) tk.source = st.source;
           if (nAt) tk.notifyAt = nAt;
           if (personal) tk.personal = true;
+          if (st.contacts.length) tk.contacts = st.contacts.slice();
           queue({ type: 'create', task: tk });
           st.files.forEach(function (a) { queueUpload(nid, a); });
           var other = fields.assigneeId !== S.me.id;
@@ -2687,6 +2698,7 @@
           Object.keys(fields).forEach(function (k) { if ((t[k] || '') !== fields[k]) ch[k] = fields[k]; });
           if (ch.assigneeId && nAt) ch.notifyAt = nAt;
           if (canPersonal() && !!t.personal !== st.personal) ch.personal = st.personal;
+          if (JSON.stringify(t.contacts || []) !== JSON.stringify(st.contacts)) ch.contacts = st.contacts.slice();
           if (Object.keys(ch).length) queue({ type: 'update', id: t.id, fields: ch });
           st.files.forEach(function (a) { queueUpload(t.id, a); });
           closeSheet();
@@ -2799,6 +2811,141 @@
           h('p', { class: 'small', text: 'למשל כשעובד עוזב. המשימות יגיעו לאישור של מי שמקבל אותן.' }), h('div', { class: 'two' }, [to, tb])]));
       }
     });
+  }
+
+  // ---------------------------------------------------------------- אנשי קשר במשימה
+  var MAX_CONTACTS = 5;
+  /** מספר בפורמט בינלאומי (ספרות בלבד, למשל 972501234567), או '' כשאי אפשר לדעת. */
+  function intlPhone(p) {
+    var s = String(p || '').replace(/[^\d+]/g, '');
+    if (/^\+/.test(s)) s = s.slice(1);
+    else if (/^00/.test(s)) s = s.slice(2);
+    else if (/^0\d{8,9}$/.test(s)) s = '972' + s.slice(1);
+    else if (!/^972\d{8,9}$/.test(s)) return '';
+    return /^\d{10,15}$/.test(s) ? s : '';
+  }
+  /** וואטסאפ: נייד ישראלי (05X), מספר 07X, או מספר מחו"ל. לא לטלפון קווי. */
+  function waNumber(p) {
+    var s = intlPhone(p);
+    return s && (!/^972/.test(s) || /^972[57]/.test(s)) ? s : '';
+  }
+  function telHref(p) { return 'tel:' + String(p || '').replace(/[^\d+*#]/g, ''); }
+  /** "איש קשר: דני 050-1234567" (להדפסה) או "דני 050..." (לחיפוש). */
+  function contactsText(list, bare) {
+    if (!list || !list.length) return '';
+    var s = list.map(function (c) { return (c.name ? c.name + ' ' : '') + c.phone; }).join(' · ');
+    return bare ? s + ' ' + list.map(function (c) { return String(c.phone).replace(/\D/g, ''); }).join(' ') : (list.length === 1 ? 'איש קשר: ' : 'אנשי קשר: ') + s;
+  }
+  function ltrText(s) { return h('bdi', { dir: 'ltr', text: s }); }
+  /** בפרטי המשימה: שם, טלפון, וכפתורי חיוג ווואטסאפ. */
+  function contactsView(list) {
+    var box = h('div', { class: 'contacts' }, h('div', { class: 'lbl', text: list.length === 1 ? '👤 איש קשר' : '👤 אנשי קשר' }));
+    list.forEach(function (c) {
+      var wa = waNumber(c.phone);
+      box.appendChild(h('div', { class: 'ct-row' }, [
+        h('div', { class: 'ct-who' }, [c.name ? h('div', { class: 'ct-name', text: c.name }) : null, h('div', { class: 'ct-phone' }, ltrText(c.phone))]),
+        h('div', { class: 'ct-acts' }, [
+          h('a', { class: 'btn secondary ct-btn', href: telHref(c.phone), text: '📞 חיוג' }),
+          wa ? h('a', { class: 'btn secondary ct-btn', href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener', text: '💬 וואטסאפ' }) : null
+        ])
+      ]));
+    });
+    return box;
+  }
+  /** איש קשר מכרטיס vCard (קובץ ‎.vcf ששותף מאנשי הקשר או מוואטסאפ). */
+  function qpDecode(s) {
+    var bytes = [];
+    for (var i = 0; i < s.length; i++) {
+      if (s.charAt(i) === '=' && /^[0-9A-F]{2}$/i.test(s.substr(i + 1, 2))) { bytes.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else bytes.push(s.charCodeAt(i) & 255);
+    }
+    try { return new TextDecoder('utf-8').decode(new Uint8Array(bytes)); } catch (e) { return s; }
+  }
+  function parseVcard(txt) {
+    var raw = String(txt || '').replace(/\r\n?/g, '\n').split('\n'), lines = [], out = [], cur = null;
+    for (var i = 0; i < raw.length; i++) {
+      var l = raw[i];
+      if (/^[ \t]/.test(l) && lines.length) { lines[lines.length - 1] += l.slice(1); continue; }
+      while (/QUOTED-PRINTABLE/i.test(l) && /=$/.test(l) && i + 1 < raw.length) l = l.slice(0, -1) + raw[++i];
+      lines.push(l);
+    }
+    var unesc = function (v) { return v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim(); };
+    lines.forEach(function (l) {
+      if (/^BEGIN:VCARD/i.test(l)) { cur = { fn: '', n: '', tels: [] }; return; }
+      if (/^END:VCARD/i.test(l)) {
+        if (cur && cur.tels.length) {
+          var tel = (cur.tels.filter(function (x) { return x.cell; })[0] || cur.tels[0]).v;
+          out.push({ name: (cur.fn || cur.n).slice(0, 60), phone: tel.slice(0, 20) });
+        }
+        cur = null; return;
+      }
+      if (!cur) return;
+      var m = /^(?:[\w-]+\.)?([A-Za-z-]+)((?:;[^:]*)?):(.*)$/.exec(l);
+      if (!m) return;
+      var key = m[1].toUpperCase(), params = m[2].toUpperCase(), v = m[3];
+      if (/QUOTED-PRINTABLE/.test(params)) v = qpDecode(v);
+      if (key === 'FN') cur.fn = unesc(v);
+      else if (key === 'N') cur.n = v.split(';').slice(0, 2).reverse().map(unesc).join(' ').trim();
+      else if (key === 'TEL') { var tv = v.replace(/^tel:/i, '').trim(); if (tv) cur.tels.push({ v: tv, cell: /CELL|MOBILE|WAID|IPHONE/.test(params) }); }
+    });
+    return out;
+  }
+  function isVcf(f) { return /vcard|x-vcard|directory/i.test(f.type || '') || /\.vcf$/i.test(f.name || ''); }
+  /** אנשי קשר בחלון המשימה: רשימה, הוספה ידנית, ובאנדרואיד גם בחירה מאנשי הקשר בטלפון. */
+  function contactsField(st) {
+    var list = h('div', { class: 'ct-list' });
+    var nameIn = h('input', { type: 'text', maxlength: '60', placeholder: 'שם', 'aria-label': 'שם איש הקשר', autocomplete: 'off' });
+    var phoneIn = h('input', { type: 'tel', class: 'ltr', maxlength: '20', placeholder: 'טלפון', 'aria-label': 'טלפון של איש הקשר', inputmode: 'tel', autocomplete: 'off' });
+    var addRow = h('div', { class: 'ct-add' }, [nameIn, phoneIn, h('button', { class: 'opt', type: 'button', text: '+ הוספה', onclick: function () { addTyped(true); } })]);
+    var canPick = !!(navigator.contacts && navigator.contacts.select);
+    var pickBtn = canPick ? h('button', { class: 'opt ct-pick', type: 'button', text: '📇 בחירה מאנשי הקשר בטלפון', onclick: function () {
+      navigator.contacts.select(['name', 'tel'], { multiple: true }).then(function (res) {
+        var n = 0;
+        (res || []).forEach(function (c) {
+          var tels = (c.tel || []).filter(Boolean);
+          var tel = tels.filter(function (x) { return /^9725/.test(intlPhone(x)); })[0] || tels[0];
+          if (tel && add((c.name || []).filter(Boolean)[0] || '', tel)) n++;
+        });
+        if (res && res.length && !n) toast('לאיש הקשר שנבחר אין מספר טלפון');
+      }).catch(function () { /* המשתמש ביטל */ });
+    } }) : null;
+    var box = h('div', { class: 'field' + (st.contacts.length ? '' : ' hidden') }, [h('span', { class: 'lbl', text: 'אנשי קשר (עד ' + MAX_CONTACTS + ')' }), list, pickBtn, addRow]);
+    function draw() {
+      list.textContent = '';
+      st.contacts.forEach(function (c, i) {
+        list.appendChild(h('div', { class: 'ct-item' }, [
+          h('span', { class: 'ct-who' }, [c.name ? h('b', { text: c.name + ' ' }) : null, ltrText(c.phone)]),
+          h('button', { class: 'link-btn del-ct', type: 'button', text: 'הסרה', onclick: function () { st.contacts.splice(i, 1); draw(); } })
+        ]));
+      });
+      var full = st.contacts.length >= MAX_CONTACTS;
+      addRow.classList.toggle('hidden', full);
+      if (pickBtn) pickBtn.classList.toggle('hidden', full);
+    }
+    function add(name, phone) {
+      phone = String(phone || '').replace(/[^\d+\-\s()*#]/g, '').trim().slice(0, 20);
+      if (phone.replace(/\D/g, '').length < 3) return false;
+      var dg = phone.replace(/\D/g, '');
+      if (st.contacts.some(function (c) { return String(c.phone).replace(/\D/g, '') === dg; })) return false;
+      if (st.contacts.length >= MAX_CONTACTS) { toast('אפשר לצרף עד ' + MAX_CONTACTS + ' אנשי קשר'); return false; }
+      st.contacts.push({ name: String(name || '').trim().slice(0, 60), phone: phone });
+      draw();
+      return true;
+    }
+    /** מה שהוקלד בשדות. false = יש בעיה (ולא שומרים). */
+    function addTyped(fromBtn) {
+      var nm = nameIn.value.trim(), ph = phoneIn.value.trim();
+      if (!nm && !ph) { if (fromBtn) nameIn.focus(); return true; }
+      if (ph.replace(/\D/g, '').length < 3) { phoneIn.classList.add('err'); phoneIn.focus(); toast('צריך מספר טלפון לאיש הקשר'); return false; }
+      phoneIn.classList.remove('err');
+      add(nm, ph);
+      nameIn.value = ''; phoneIn.value = '';
+      if (fromBtn) nameIn.focus();
+      return true;
+    }
+    phoneIn.addEventListener('input', function () { phoneIn.classList.remove('err'); });
+    phoneIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addTyped(true); } });
+    draw();
+    return { el: box, flush: function () { return box.classList.contains('hidden') || addTyped(false); }, focus: function () { if (!st.contacts.length && !canPick) nameIn.focus(); } };
   }
 
   function prettyPhone(p) {
@@ -3633,10 +3780,16 @@
     idbGet('share', 'last').then(function (d) {
       if (!d) return;
       idbDel('share', 'last').catch(function () {});
-      var text = [d.title, d.text, d.url].filter(function (x) { return x; }).join('\n');
+      var contacts = [];
+      var text = [d.title, d.text, d.url].filter(function (x) { return x; }).join('\n').replace(/BEGIN:VCARD[\s\S]*?END:VCARD/gi, function (v) { contacts = contacts.concat(parseVcard(v)); return ''; }).trim();
       var p = parsePasted(text);
-      Promise.all((d.files || []).map(function (f) { return makeAttachment(f.blob || f).catch(function () { return null; }); })).then(function (atts) {
-        openSheet(editSheet(null, { title: p.title, note: p.note, files: atts.filter(function (a) { return a; }), source: 'share' }));
+      var all = (d.files || []).map(function (f) { return f.blob || f; });
+      var cards = all.filter(isVcf), files = all.filter(function (f) { return !isVcf(f); });
+      Promise.all(cards.map(function (f) { return f.text().then(parseVcard).catch(function () { return []; }); })).then(function (lists) {
+        lists.forEach(function (l) { contacts = contacts.concat(l); });
+        return Promise.all(files.map(function (f) { return makeAttachment(f).catch(function () { return null; }); }));
+      }).then(function (atts) {
+        openSheet(editSheet(null, { title: p.title, note: p.note, files: atts.filter(function (a) { return a; }), contacts: contacts.slice(0, MAX_CONTACTS), source: 'share' }));
       });
     }).catch(function () {});
   }
@@ -3717,7 +3870,7 @@
       checkHash();
       checkShare();
     }
-    window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId } };
+    window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId }, ct: { vcard: parseVcard, intl: intlPhone, wa: waNumber, text: contactsText, share: checkShare } };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
