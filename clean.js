@@ -972,6 +972,7 @@
         el.appendChild(h('div', { class: 'box cl-note-box' }, [h('h3', { text: '📝 הערה' }), ta, h('div', { class: 'actions' }, acts),
           h('p', { class: 'small', text: 'ההערה לא משנה את הסימון. האחראי רואה אותה.' })]));
       }
+      if (ord && !admin) return null; // עובד סדר לא מעביר ליום אחר (רק אחראי יכול)
       var box = h('div', { class: 'box cl-move-box' }, [h('h3', { text: '↪ העברה ליום אחר' })]);
       if (mv && mv.st === 'pending') {
         box.appendChild(h('p', { text: '⏳ יש בקשה להעביר ל' + dayShort(mv.to) + (mv.reason ? ' (' + mv.reason + ')' : '') + '. מחכה לאישור של אחראי.' }));
