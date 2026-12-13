@@ -23,8 +23,10 @@
     bad_mode: 'קוד הזמנה יש רק לעובד "עם אפליקציה".', no_title: 'צריך לכתוב מה עושים.', no_name: 'צריך למלא שם.',
     forbidden: 'אין לכם הרשאה לפעולה הזו.', not_found: 'הפריט לא נמצא (אולי נמחק). רעננו את המסך.',
     already_done: 'הפריט כבר סומן כבוצע ביום הזה.', already_moved: 'כבר יש בקשה להעביר את הפריט הזה.', moved: 'הפריט הועבר ליום אחר.',
-    to_passed: 'היום שאליו ביקשו להעביר כבר עבר. אפשר להעביר בעצמכם ליום אחר.', not_pending: 'הבקשה כבר טופלה. רעננו את המסך.'
+    to_passed: 'היום שאליו ביקשו להעביר כבר עבר. אפשר להעביר בעצמכם ליום אחר.', not_pending: 'הבקשה כבר טופלה. רעננו את המסך.',
+    bad_time: 'השעה לא תקינה (אי אפשר לבחור שעה שעוד לא הגיעה).'
   };
+  var KIND = { '': '🧹 ניקיון', order: '🧺 סדר' };
   function errText(r) { return ERR[r && r.error] || U.errText(r); }
 
   // ================================================================ הפעלה
@@ -115,7 +117,12 @@
   }
 
   // ---------------------------------------------------------------- מה מתוכנן, מה בוצע
-  function shiftCmp(a, b) { return ((SHIFT_RANK[a.s] || 0) - (SHIFT_RANK[b.s] || 0)) || (a.o - b.o); }
+  /** מיון לפי משמרת; כותרות אחרות (למשל קומה בסדר) נשארות יחד, לפי הסדר שבו הופיעו. */
+  function sortItems(list) {
+    var first = {};
+    list.forEach(function (e) { var k = e.s || ''; if (!(k in first) || e.o < first[k]) first[k] = e.o; });
+    return list.sort(function (a, b) { return ((SHIFT_RANK[a.s] || 0) - (SHIFT_RANK[b.s] || 0)) || (first[a.s || ''] - first[b.s || '']) || (a.o - b.o); });
+  }
   /** מה צריך לעשות עובד ביום מסוים: פריטי התכנית של היום בשבוע + משימות חד־פעמיות לאותו תאריך. בחג – כלום. */
   function expected(date, wid) {
     if (isHoly(date)) return [];
@@ -126,7 +133,7 @@
       if (m && m.st === 'approved') e.moved = m; else if (m) e.move = m;
       out.push(e);
     });
-    out.sort(shiftCmp);
+    sortItems(out);
     D().extras.forEach(function (x) {
       if (x.w !== wid || x.date !== date) return;
       var m = MV[x.id + '|' + date], e = { ref: x.id, t: x.t, s: '', p: x.p, opt: false, o: 999, w: wid, extra: x };
@@ -152,16 +159,38 @@
     var g = dow(s);
     return (g === 6 ? 'מוצ״ש' : 'יום ' + DAYL[g]) + ' ' + U.shortDate(s);
   }
-  /** הסימונים מהשרת, יחד עם מה שעוד ממתין לשליחה. */
+  /** הסימונים מהשרת, יחד עם מה שעוד ממתין לשליחה. st: done (בוצע) / notdone ("לא ביצעתי"). */
   function marks() {
     var m = {};
     D().marks.forEach(function (x) { m[x.date + '|' + x.ref] = x; });
     C.q.forEach(function (x) {
       var k = x.date + '|' + x.ref;
-      if (x.st === 'done') m[k] = { date: x.date, ref: x.ref, w: x.w, pending: true, by: U.S.me ? U.S.me.id : '' };
+      if (x.st === 'done' || x.st === 'notdone') m[k] = { date: x.date, ref: x.ref, w: x.w, st: x.st, da: x.da || '', at: x.at || '', pending: true, by: U.S.me ? U.S.me.id : '' };
       else if (x.st === 'undo') delete m[k];
     });
     return m;
+  }
+  function isDone(m) { return !!m && m.st !== 'notdone'; }
+  function isNo(m) { return !!m && m.st === 'notdone'; }
+  /** עובד סדר (יקיר): כל פריט נפתח לחלון עם פירוט, ומסמנים בו "ביצעתי" (עם שעה) או "לא ביצעתי". */
+  function isOrder(e) { var w = worker(e.w); return !!w && w.kind === 'order'; }
+  /** הפירוט של המקומות בפריט (מה צריך לעשות). */
+  function details(e) {
+    var ps = (e.p || []).map(place).filter(function (p) { return p && p.det; });
+    return ps.map(function (p) { return ps.length > 1 || p.n !== e.t ? p.n + ': ' + p.det : p.det; });
+  }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function ymdOf(d) { return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+  function hmNow() { var d = new Date(); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+  function minOf(hm) { var p = String(hm).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+  /** מתי בוצע: "08:40", או "בוצע 08:40 · סומן 09:15" כשסימנו מאוחר יותר. */
+  function markTime(m) {
+    if (!m) return '';
+    var at = m.at ? timeOf(m.at) : '', atDay = m.at ? ymdOf(new Date(m.at)) : '';
+    var late = atDay && atDay !== m.date ? ' (' + U.shortDate(atDay) + ')' : '';
+    if (!m.da) return at + late;
+    if (!at || (!late && Math.abs(minOf(m.da) - minOf(at)) <= 5)) return m.da;
+    return 'בוצע ' + m.da + ' · סומן ' + at + late;
   }
   /** ההערות (פריט ביום מסוים), יחד עם מה שעוד ממתין לשליחה. */
   function notes() {
@@ -177,20 +206,30 @@
   }
   function progress(list, M, date) {
     var need = list.filter(function (e) { return !e.opt && !e.moved; });
-    var done = need.filter(function (e) { return M[date + '|' + e.ref]; }).length;
-    return { n: need.length, done: done };
+    var done = need.filter(function (e) { return isDone(M[date + '|' + e.ref]); }).length;
+    var no = need.filter(function (e) { return isNo(M[date + '|' + e.ref]); }).length;
+    return { n: need.length, done: done, no: no };
   }
   function placeNames(ids) { return (ids || []).map(function (id) { var p = place(id); return p ? p.n : ''; }).filter(function (x) { return x; }); }
 
   // ---------------------------------------------------------------- סימון (בתור, כך שלא נאבד בלי רשת)
   function toggle(date, e, M) {
-    var done = !!M[date + '|' + e.ref];
-    var m = { id: U.rid(), date: date, ref: e.ref, w: e.w, st: done ? 'undo' : 'done' };
-    var i = -1;
-    C.q.forEach(function (x, k) { if (x.date === m.date && x.ref === m.ref && !x.inflight && x.st !== 'note') i = k; });
-    if (i >= 0 && C.q[i].st !== m.st) C.q.splice(i, 1); else C.q.push(m);
-    saveQ();
+    var done = isDone(M[date + '|' + e.ref]);
+    setMark(date, e, done ? 'undo' : 'done');
     if (!done) U.toast(CHEERS[Math.floor(Math.random() * CHEERS.length)]);
+  }
+  /** המצב שהשרת יודע (כולל מה שכבר בדרך אליו): '' / done / notdone. */
+  function baseState(date, ref) {
+    var s = '';
+    D().marks.forEach(function (x) { if (x.date === date && x.ref === ref) s = x.st || 'done'; });
+    C.q.forEach(function (x) { if (x.inflight && x.date === date && x.ref === ref && x.st !== 'note') s = x.st === 'undo' ? '' : x.st; });
+    return s;
+  }
+  /** סימון: done (da = השעה שבה בוצע; now = "ביצעתי עכשיו") / notdone / undo. סימון קודם שעוד לא נשלח – מוחלף. */
+  function setMark(date, e, st, da, now) {
+    C.q = C.q.filter(function (x) { return !(x.date === date && x.ref === e.ref && x.st !== 'note' && !x.inflight); });
+    if ((st === 'undo' ? '' : st) !== baseState(date, e.ref)) C.q.push({ id: U.rid(), date: date, ref: e.ref, w: e.w, st: st, da: da || '', now: !!now, at: new Date().toISOString() });
+    saveQ();
     rerender();
     flushQ();
   }
@@ -204,7 +243,12 @@
     flushQ();
   }
   var CHEERS = ['✓ בוצע, תודה!', '✓ יישר כח!', '✓ כל הכבוד!', '✓ מצוין!'];
-  function qItem(x) { var o = { id: x.id, date: x.date, ref: x.ref, w: x.w, st: x.st }; if (x.st === 'note') o.text = x.text; return o; }
+  function qItem(x) {
+    var o = { id: x.id, date: x.date, ref: x.ref, w: x.w, st: x.st };
+    if (x.st === 'note') o.text = x.text;
+    if (x.st === 'done' || x.st === 'notdone') { o.at = x.at || ''; if (x.da) o.da = x.da; if (x.now) o.now = true; }
+    return o;
+  }
   function saveQ() { U.sset('clQ', C.q.map(qItem)); }
   function flushQ() {
     if (C.sending || !C.q.length || !U.S.token) return Promise.resolve();
@@ -242,10 +286,12 @@
   // ================================================================ רשימת יום של עובד (עובד בעצמו / עמדה / אחראי)
   function entryRow(date, e, M, N, onTap, compact, canMark, canSide) {
     if (e.moved) onTap = function () { U.toast('הפריט הועבר ל' + dayShort(e.moved.to) + '.'); };
-    var done = !!M[date + '|' + e.ref], pend = done && M[date + '|' + e.ref].pending;
+    var mk = M[date + '|' + e.ref], done = isDone(mk), no = isNo(mk), pend = !!mk && mk.pending, ord = isOrder(e);
     var nt = N[date + '|' + e.ref];
     var names = placeNames(e.p);
     var meta = [];
+    if (no) meta.push(h('span', { class: 'chip cl-no', text: '✗ לא בוצע' }));
+    if (ord && done && !compact) meta.push(h('span', { class: 'chip cl-time', text: '🕘 ' + markTime(mk) }));
     if (e.extra && e.extra.mf) meta.push(h('span', { class: 'chip cl-extra', text: '↪ הועבר מ' + dayShort(e.extra.mf) }));
     else if (e.extra) meta.push(h('span', { class: 'chip cl-extra', text: '⭐ משימה נוספת' }));
     if (e.moved) meta.push(h('span', { class: 'chip cl-moved', text: '↪ הועבר ל' + dayShort(e.moved.to) }));
@@ -256,15 +302,16 @@
     if (e.extra && e.extra.note) meta.push(h('span', { class: 'chip', text: 'ℹ️ ' + e.extra.note }));
     if (pend) meta.push(h('span', { class: 'chip cl-pend', text: '⏳ ממתין לשמירה' }));
     var item = h('button', {
-      class: 'cl-item' + (done ? ' done' : '') + (e.moved ? ' moved' : '') + (compact ? ' compact' : ''), type: 'button', 'data-ref': e.ref, 'aria-pressed': done ? 'true' : 'false',
+      class: 'cl-item' + (done ? ' done' : '') + (no ? ' notdone' : '') + (e.moved ? ' moved' : '') + (compact ? ' compact' : '') + (ord ? ' order' : ''), type: 'button', 'data-ref': e.ref, 'aria-pressed': done ? 'true' : 'false',
       onclick: onTap
     }, [
-      h('span', { class: 'ring', text: done ? '✓' : e.moved ? '↪' : '' }),
+      h('span', { class: 'ring', text: done ? '✓' : no ? '✗' : e.moved ? '↪' : '' }),
       h('span', { class: 'cl-b' }, [
         h('span', { class: 'cl-t', text: e.t }),
         meta.length ? h('span', { class: 'cl-m' }, meta) : null,
         nt ? h('span', { class: 'cl-note', text: '📝 ' + nt.text + (nt.pending ? ' ⏳' : '') }) : null
-      ])
+      ]),
+      ord ? h('span', { class: 'chev', text: '‹' }) : null
     ]);
     return h('div', { class: 'cl-row' + (compact ? ' compact' : '') }, [
       item,
@@ -281,12 +328,14 @@
     list.forEach(function (e) {
       var key = e.extra ? 'נוסף' : (e.s || '');
       if (!ul || (shifts && key !== cur)) {
-        if (shifts) el.appendChild(h('div', { class: 'cl-shift', text: e.extra ? '⭐ משימות נוספות' : (e.s ? 'משמרת ' + e.s : 'כללי') }));
+        if (shifts) el.appendChild(h('div', { class: 'cl-shift', text: e.extra ? '⭐ משימות נוספות' : (e.s ? (SHIFT_RANK[e.s] ? 'משמרת ' + e.s : e.s) : 'כללי') }));
         ul = h('div', { class: 'cl-list' });
         el.appendChild(ul);
         cur = key;
       }
-      ul.appendChild(entryRow(date, e, M, N, canMark ? function () { onToggle(e); } : function () { U.toast('אי אפשר לסמן יום שעוד לא הגיע.'); }, compact, canMark, canMark || date > td()));
+      // עובד סדר: לחיצה פותחת את הפירוט, ושם מסמנים. ניקיון: לחיצה = בוצע, והכפתור שבצד = הערה / לא בוצע / העברה.
+      var tap = isOrder(e) ? function () { U.openSheet(noteSheet(date, e)); } : canMark ? function () { onToggle(e); } : function () { U.toast('אי אפשר לסמן יום שעוד לא הגיע.'); };
+      ul.appendChild(entryRow(date, e, M, N, tap, compact, canMark, !isOrder(e) && (canMark || date > td())));
     });
   }
   function progressBox(p, past) {
@@ -294,7 +343,7 @@
     var all = p.done >= p.n;
     return h('div', { class: 'cl-progress' }, [
       h('div', { class: 'cl-prog' }, h('span', { style: 'width:' + Math.round(100 * p.done / p.n) + '%' })),
-      h('div', { class: 'cl-prog-t' + (all ? ' ok-text' : ''), text: all ? '✓ הכל בוצע (' + p.n + '). ' + (past ? 'תודה!' : 'כל הכבוד! 👏') : 'בוצעו ' + p.done + ' מתוך ' + p.n })
+      h('div', { class: 'cl-prog-t' + (all ? ' ok-text' : ''), text: all ? '✓ הכל בוצע (' + p.n + '). ' + (past ? 'תודה!' : 'כל הכבוד! 👏') : 'בוצעו ' + p.done + ' מתוך ' + p.n + (p.no ? ' · ✗ לא בוצעו ' + p.no : '') })
     ]);
   }
   /** שבב לכל יום מהשבוע האחרון שיש בו משהו (תמיד גם "היום"), עם כמה בוצע. */
@@ -329,8 +378,8 @@
   function renderScoped() {
     var el = U.$('view');
     el.textContent = '';
-    var bn = document.querySelector('.top .brandname');
-    if (bn) bn.textContent = 'ניקיון';
+    var bn = document.querySelector('.top .brandname'), me = C.data && C.data.me ? worker(C.data.me) : null;
+    if (bn) bn.textContent = me && me.kind === 'order' ? 'סדר' : 'ניקיון';
     if (!C.data || C.data.mode === 'admin') {
       el.appendChild(h('div', { class: 'empty' }, [h('div', { class: 'big', text: '🧹' }), C.err ? errText({ error: C.err }) : 'טוען…']));
       if (!C.loading) load(true);
@@ -341,15 +390,20 @@
     if (U.S.me.scope === 'kiosk') { viewKiosk(el); return; }
     var w = worker(D().me);
     if (!w) { el.appendChild(h('div', { class: 'empty', text: 'הרשימה שלך לא נמצאה. פנו לאחראי הניקיון.' })); return; }
-    el.appendChild(helloCard('שלום ' + U.firstName(w.name) + ' 👋'));
+    el.appendChild(helloCard('שלום ' + U.firstName(w.name) + ' 👋', w));
+    if (w.until && !U.pushHere()) el.appendChild(h('div', { class: 'box cl-push' }, [ // בלי התראות – התזכורת לא תגיע
+      h('p', { text: '🔔 כדי לקבל תזכורת לפני ' + w.until + ', צריך להפעיל התראות בטלפון.' }),
+      h('button', { class: 'btn small-btn', type: 'button', text: 'הפעלת התראות', onclick: function (ev) { U.enablePush(ev.currentTarget); } })
+    ]));
     workerDay(el, w);
   }
-  function helloCard(title) {
-    var d = new Date();
+  function helloCard(title, w) {
+    var d = new Date(), ord = w && w.kind === 'order';
     return h('div', { class: 'today-card' }, [
       h('div', { class: 'cl-hello', text: title }),
       h('div', { class: 'today-date', text: 'יום ' + U.DAYS[d.getDay()] + ' · ' + U.hebDate(d.toISOString()) + ' · ' + U.shortDate(td()) }),
-      h('div', { class: 'small', text: 'לוחצים על כל מה שסיימתם. לחיצה נוספת מבטלת.' })
+      w && w.until ? h('div', { class: 'cl-until', text: '⏰ עד ' + w.until }) : null,
+      h('div', { class: 'small', text: ord ? 'לוחצים על כל מקום, רואים מה צריך לעשות בו, ומסמנים "ביצעתי" או "לא ביצעתי".' : 'לוחצים על כל מה שסיימתם. לחיצה נוספת מבטלת.' })
     ]);
   }
 
@@ -362,7 +416,7 @@
       el.appendChild(h('div', { class: 'cl-kiosk-top' }, [
         h('button', { class: 'btn secondary small-btn', type: 'button', text: '→ חזרה לרשימת העובדים', onclick: function () { C.kioskW = ''; C.wDate = ''; rerender(); window.scrollTo(0, 0); } })
       ]));
-      el.appendChild(helloCard(w.name));
+      el.appendChild(helloCard(w.name, w));
       workerDay(el, w);
       return;
     }
@@ -439,13 +493,13 @@
       var card = h('div', { class: 'cl-card', 'data-worker': c.w.id });
       card.appendChild(h('div', { class: 'cl-card-h' }, [
         h('span', { class: 'avatar small', text: c.w.name.charAt(0) }),
-        h('span', { class: 'grow', text: c.w.name }),
+        h('span', { class: 'grow' }, [c.w.name, c.w.kind === 'order' || c.w.until ? h('span', { class: 'cl-card-sub', text: (c.w.kind === 'order' ? KIND.order : '') + (c.w.until ? ' · עד ' + c.w.until : '') }) : null]),
         h('span', { class: 'cl-cnt' + (c.p.n && c.p.done >= c.p.n ? ' ok-text' : past && c.p.done < c.p.n ? ' bad-text' : ''), text: c.p.done + '/' + c.p.n })
       ]));
       if (c.p.n) card.appendChild(h('div', { class: 'cl-prog' }, h('span', { style: 'width:' + Math.round(100 * c.p.done / c.p.n) + '%' })));
       var box = h('div', { class: 'cl-in-card' });
       dayList(box, date, c.list, M, !future, function (e) {
-        var done = !!marks()[date + '|' + e.ref];
+        var done = isDone(marks()[date + '|' + e.ref]);
         if (!window.confirm((done ? 'לבטל את הסימון של ' : 'לסמן "בוצע" בשם ') + c.w.name + '?\n' + e.t)) return;
         toggle(date, e, marks());
       }, true);
@@ -454,7 +508,8 @@
         var m = M[date + '|' + e.ref], n = N[date + '|' + e.ref];
         var row = box.querySelector('[data-ref="' + e.ref + '"] .cl-m') || null;
         if (m && !m.pending) {
-          var tag = h('span', { class: 'chip cl-by', text: '✓ ' + byText(m) + (m.at ? ' ' + timeOf(m.at) : '') });
+          var tag = isNo(m) ? h('span', { class: 'chip cl-no', text: 'סומן ' + byText(m) + (m.at ? ' ' + timeOf(m.at) : '') }) :
+            h('span', { class: 'chip cl-by', text: '✓ ' + byText(m) + ' ' + markTime(m) });
           if (row) row.appendChild(tag);
           else { var b = box.querySelector('[data-ref="' + e.ref + '"] .cl-b'); if (b) b.insertBefore(h('span', { class: 'cl-m' }, tag), b.querySelector('.cl-note')); }
         }
@@ -528,7 +583,7 @@
     var last = {};
     Object.keys(M).forEach(function (k) {
       var m = M[k], e = C.ix.ref[m.ref];
-      if (!e) return;
+      if (!e || !isDone(m)) return;
       e.p.forEach(function (pid) { (last[pid] = last[pid] || []).push(m.date); });
     });
     return last;
@@ -544,27 +599,32 @@
   }
   function dayState0(p, date, M, perW, last) {
     if (!p.mine) return { cls: 'na', text: p.note || 'לא באחריות הניקיון' };
-    var done = [], due = [], info = [];
+    var done = [], due = [], no = [], info = [], ord = false;
+    var add = function (l, w) { if (l.indexOf(w) < 0) l.push(w); };
     perW.forEach(function (x) {
       x.list.forEach(function (e) {
         if (e.opt || e.moved || e.p.indexOf(p.id) < 0) return;
-        if (x.w.mode === 'info') { if (info.indexOf(x.w) < 0) info.push(x.w); return; }
-        if (M[date + '|' + e.ref]) { if (done.indexOf(x.w) < 0) done.push(x.w); }
-        else if (due.indexOf(x.w) < 0) due.push(x.w);
+        if (x.w.kind === 'order') ord = true;
+        if (x.w.mode === 'info') { add(info, x.w); return; }
+        var m = M[date + '|' + e.ref];
+        if (isDone(m)) add(done, x.w); else if (isNo(m)) add(no, x.w); else add(due, x.w);
       });
     });
+    if (!ord) ord = D().items.some(function (i) { var w = worker(i.w); return w && w.kind === 'order' && i.p.indexOf(p.id) >= 0; });
+    var V = ord ? { ok: 'בוצע', bad: 'לא בוצע', what: 'סדר' } : { ok: 'נוקה', bad: 'לא נוקה', what: 'ניקיון' }; // מקום של סדר: "בוצע" במקום "נוקה"
     var nm = function (l) { return l.map(function (w) { return U.firstName(w.name); }).join(', '); };
-    if (due.length) {
+    if (due.length || no.length) {
       var part = done.length ? ' (חלקית)' : '';
-      if (date < td()) return { cls: 'bad', text: 'לא נוקה' + part + ' · ' + nm(due) };
+      if (!due.length) return { cls: 'bad', text: '✗ סומן "לא בוצע"' + part + ' · ' + nm(no) };
+      if (date < td()) return { cls: 'bad', text: V.bad + part + ' · ' + nm(due.concat(no)) };
       return { cls: 'due', text: (date === td() ? 'מתוכנן היום, עוד לא סומן' : 'מתוכנן') + part + ' · ' + nm(due) };
     }
-    if (done.length) return { cls: 'ok', text: 'נוקה · ' + nm(done) };
+    if (done.length) return { cls: 'ok', text: V.ok + ' · ' + nm(done) };
     if (info.length) return { cls: 'info', text: 'קבוע (לא מסמנים) · ' + nm(info) };
     var ds = (last[p.id] || []).filter(function (x) { return x <= date; }).sort();
-    if (!ds.length) return { cls: 'none', text: 'לא סומן ניקיון מאז ' + U.shortDate(D().from || date) };
+    if (!ds.length) return { cls: 'none', text: 'לא סומן ' + V.what + ' מאז ' + U.shortDate(D().from || date) };
     var ago = U.dayDiff(ds[ds.length - 1], date);
-    return { cls: 'none', text: 'נוקה לאחרונה ' + (ago === 0 ? 'באותו יום' : ago === 1 ? 'יום לפני' : 'לפני ' + ago + ' ימים') + ' (' + U.shortDate(ds[ds.length - 1]) + ')' };
+    return { cls: 'none', text: V.ok + ' לאחרונה ' + (ago === 0 ? 'באותו יום' : ago === 1 ? 'יום לפני' : 'לפני ' + ago + ' ימים') + ' (' + U.shortDate(ds[ds.length - 1]) + ')' };
   }
   function viewMap(el) {
     var modes = [['day', 'מה נוקה'], ['plan', 'שיבוץ בתכנית']];
@@ -626,11 +686,11 @@
     var w = worker(C.planW);
     el.appendChild(h('div', { class: 'worker-head' }, [
       h('div', { class: 'wh-title', text: w.name }),
-      h('div', { class: 'small', text: MODE[w.mode] + (w.note ? ' · ' + w.note : '') }),
+      h('div', { class: 'small', text: MODE[w.mode] + (w.kind === 'order' ? ' · ' + KIND.order : '') + (w.until ? ' · עד ' + w.until : '') + (w.note ? ' · ' + w.note : '') }),
       h('button', { class: 'link-btn', type: 'button', text: '✎ פרטי העובד', onclick: function () { U.openSheet(workerSheet(w.id)); } })
     ]));
     for (var d = 0; d <= 6; d++) {
-      var items = D().items.filter(function (i) { return i.w === w.id && i.d === d; }).sort(shiftCmp);
+      var items = sortItems(D().items.filter(function (i) { return i.w === w.id && i.d === d; }));
       (function (d, items) {
         el.appendChild(h('div', { class: 'cl-day-h', 'data-day': d }, [
           h('span', { text: 'יום ' + DAYN[d].replace('מוצאי שבת', '') + (d === 6 ? 'מוצאי שבת' : '') + (items.length ? ' (' + items.length + ')' : '') }),
@@ -643,7 +703,7 @@
           ul.appendChild(h('button', { class: 'cl-item plan', type: 'button', 'data-item': i.id, onclick: function () { U.openSheet(itemSheet(i.id)); } }, [
             h('span', { class: 'cl-b' }, [
               h('span', { class: 'cl-t', text: i.t }),
-              h('span', { class: 'cl-m' }, [i.s ? h('span', { class: 'chip', text: '🕘 ' + i.s }) : null, i.opt ? h('span', { class: 'chip', text: 'לפי הצורך' }) : null,
+              h('span', { class: 'cl-m' }, [i.s ? h('span', { class: 'chip', text: (SHIFT_RANK[i.s] ? '🕘 ' : '📂 ') + i.s }) : null, i.opt ? h('span', { class: 'chip', text: 'לפי הצורך' }) : null,
                 names.length ? h('span', { class: 'chip', text: '📍 ' + names.join(' · ') }) : h('span', { class: 'chip', text: 'משימה כללית (בלי מקום במפה)' })])
             ]),
             h('span', { class: 'chev', text: '‹' })
@@ -674,7 +734,7 @@
         h('span', { class: 'avatar', text: w.name.charAt(0) }),
         h('span', { class: 'grow' }, [
           h('span', { class: 'pname' }, [w.name, w.active ? null : h('span', { class: 'role muted-role', text: 'לא פעיל' })]),
-          h('span', { class: 'stats', text: MODE[w.mode] + (w.note ? ' · ' + w.note : '') }),
+          h('span', { class: 'stats', text: MODE[w.mode] + (w.kind === 'order' ? ' · ' + KIND.order : '') + (w.until ? ' · עד ' + w.until : '') + (w.note ? ' · ' + w.note : '') }),
           st ? h('span', { class: 'pstatus' + (/^✓/.test(st) ? ' ok-text' : ''), text: st }) : null
         ]),
         h('span', { class: 'chev', text: '‹' })
@@ -738,6 +798,22 @@
     draw();
     return row;
   }
+  /** כמה אפשרויות יחד (sel = המערך שנבחר, מתעדכן במקום). */
+  function multiChips(opts, sel) {
+    var row = h('div', { class: 'chips' });
+    function draw() {
+      row.textContent = '';
+      opts.forEach(function (o) {
+        row.appendChild(h('button', { class: 'opt' + (sel.indexOf(o[0]) >= 0 ? ' on' : ''), type: 'button', 'data-v': String(o[0]), 'aria-pressed': sel.indexOf(o[0]) >= 0 ? 'true' : 'false', onclick: function () {
+          var i = sel.indexOf(o[0]);
+          if (i >= 0) sel.splice(i, 1); else sel.push(o[0]);
+          draw();
+        } }, o[1]));
+      });
+    }
+    draw();
+    return row;
+  }
   function workerSelect(cur, filter) {
     var s = h('select', { 'aria-label': 'עובד' });
     workersSorted().filter(filter || function () { return true; }).forEach(function (w) { s.appendChild(h('option', { value: w.id, text: w.name })); });
@@ -779,15 +855,25 @@
 
   function itemSheet(id, preset) {
     var it = id ? C.ix.ref[id] : null;
-    var st = it ? { w: it.w, d: it.d, s: it.s, t: it.t, p: it.p.slice(), opt: it.opt } : { w: preset.w, d: preset.d, s: '', t: '', p: [], opt: false };
+    var st = it ? { w: it.w, d: it.d, s: it.s, t: it.t, p: it.p.slice(), opt: it.opt } : { w: preset.w, d: preset.d, days: [preset.d], s: '', t: '', p: [], opt: false };
     return function (el) {
       U.sheetHead(el, it ? 'עריכת פריט בתכנית' : 'פריט חדש בתכנית');
       var title = h('input', { type: 'text', class: 'title-input', value: st.t, placeholder: 'מה עושים? (למשל: שטיפת בית המדרש)', 'aria-label': 'מה עושים' });
       el.appendChild(field('מה עושים', title));
       var ws = workerSelect(st.w);
       el.appendChild(field('מי', ws));
-      el.appendChild(field('באיזה יום', chipsField(DAYL.map(function (l, i) { return [i, l]; }), st.d, function (v) { st.d = v; })));
-      el.appendChild(field('משמרת', chipsField([['', 'בלי'], ['בוקר', 'בוקר'], ['צהריים', 'צהריים']], st.s, function (v) { st.s = v; })));
+      var dayOpts = DAYL.map(function (l, i) { return [i, l]; });
+      if (it) el.appendChild(field('באיזה יום', chipsField(dayOpts, st.d, function (v) { st.d = v; })));
+      else el.appendChild(field('באילו ימים (אפשר לבחור כמה)', multiChips(dayOpts, st.days)));
+      // משמרת, או כותרת אחרת ברשימה של העובד (בסדר: הקומה, למשל "קומת קרקע")
+      var custom = !!st.s && !SHIFT_RANK[st.s];
+      var sIn = h('input', { type: 'text', value: custom ? st.s : '', placeholder: 'או כותרת אחרת, למשל: קומת קרקע', 'aria-label': 'כותרת ברשימה', maxlength: '20' });
+      var sc = chipsField([['', 'בלי'], ['בוקר', 'בוקר'], ['צהריים', 'צהריים']], custom ? '#' : st.s, function (v) { st.s = v; sIn.value = ''; });
+      sIn.addEventListener('input', function () {
+        st.s = sIn.value.trim();
+        Array.prototype.forEach.call(sc.children, function (b) { b.classList.toggle('on', !st.s && b.getAttribute('data-v') === ''); });
+      });
+      el.appendChild(field('משמרת / כותרת ברשימה', h('div', {}, [sc, sIn])));
       el.appendChild(field('אילו מקומות (בשביל המפה)', placesField(st.p)));
       var opt = h('input', { type: 'checkbox' });
       opt.checked = st.opt;
@@ -796,7 +882,8 @@
       var go = h('button', { class: 'btn', type: 'button', text: it ? 'שמירה' : 'הוספה לתכנית' });
       go.addEventListener('click', function () {
         if (!title.value.trim()) { U.toast(ERR.no_title); title.focus(); return; }
-        save('item', { id: it ? it.id : '', workerId: ws.value, day: st.d, shift: st.s, title: title.value.trim(), places: st.p, optional: opt.checked }, false, go);
+        if (!it && !st.days.length) { U.toast('צריך לבחור לפחות יום אחד.'); return; }
+        save('item', { id: it ? it.id : '', workerId: ws.value, day: st.d, days: it ? undefined : st.days.slice().sort(), shift: st.s, title: title.value.trim(), places: st.p, optional: opt.checked }, false, go);
       });
       var acts = [go];
       if (it) acts.push(h('button', { class: 'btn danger', type: 'button', text: 'מחיקה מהתכנית', onclick: function (e) {
@@ -842,17 +929,25 @@
     };
   }
 
-  /** חלון של פריט ביום מסוים: הערה (למשל למה לא בוצע), והעברה נקודתית ליום אחר (באישור אחראי). */
-  function noteSheet(date, e) {
-    return function (el) {
-      var key = date + '|' + e.ref, cur = notes()[key], done = !!marks()[key], w = worker(e.w);
-      var admin = !!C.data && C.data.mode === 'admin', mv = e.move;
+  function cheer() { U.toast(CHEERS[Math.floor(Math.random() * CHEERS.length)]); }
+  /** חלון של פריט ביום מסוים: פירוט (מה צריך לעשות), סימון "בוצע" / "לא בוצע" (בסדר: עם השעה שבה בוצע),
+   *  הערה (למשל למה לא בוצע), והעברה נקודתית ליום אחר (באישור אחראי). החלון מתעדכן לבד כשהנתונים משתנים. */
+  function noteSheet(date, e0) {
+    var ui = { ask: '', to: '' }; // ask: '' / now (השאלה "ביצעת עכשיו?") / time (בחירת שעה). נשמר גם כשהחלון מתעדכן
+    var fn = function (el) {
+      var e = expected(date, e0.w).filter(function (x) { return x.ref === e0.ref; })[0] || e0;
+      var key = date + '|' + e.ref, cur = notes()[key], mk = marks()[key], done = isDone(mk), no = isNo(mk), w = worker(e.w);
+      var admin = !!C.data && C.data.mode === 'admin', mv = e.move, ord = isOrder(e);
       U.sheetHead(el, e.t);
       el.appendChild(h('div', { class: 'box cl-note-head' }, [
         h('p', { class: 'small', text: (w ? w.name + ' · ' : '') + dayLabel(date) }),
         e.moved ? h('p', { class: 'cl-moved', text: '↪ הועבר ל' + dayShort(e.moved.to) }) :
-          h('p', { class: done ? 'ok-text' : 'small', text: done ? '✓ סומן כבוצע' : date > td() ? 'מתוכנן' : 'עוד לא סומן כבוצע' })
+          h('p', { class: 'cl-st ' + (done ? 'ok-text' : no ? 'bad-text' : 'small'), text: done ? '✓ בוצע' + (markTime(mk) ? ' · ' + markTime(mk) : '') + (admin && !mk.pending ? ' · ' + byText(mk) : '') :
+            no ? '✗ סומן "לא בוצע"' : date > td() ? 'מתוכנן' : 'עוד לא סומן' })
       ]));
+      var det = details(e);
+      if (det.length) el.appendChild(h('div', { class: 'box cl-det' }, [h('h3', { text: '📋 מה צריך לעשות' })].concat(det.map(function (t) { return h('p', { text: t }); }))));
+      if (!e.moved && date <= td()) el.appendChild(markBox(date, e, mk, ord, admin, ui));
       if (e.moved) { // הועבר: רק ביטול (אחראי)
         el.appendChild(h('div', { class: 'box cl-move-box' }, [
           h('h3', { text: '↪ הועבר ל' + dayLabel(e.moved.to) }),
@@ -863,7 +958,7 @@
         return null;
       }
       if (date <= td()) { // הערה
-        var ta = h('textarea', { placeholder: done ? 'למשל: חסר סבון / נוקה רק חלקית' : 'למשל: החדר היה נעול / לא היה זמן', 'aria-label': 'ההערה', maxlength: '300' });
+        var ta = h('textarea', { placeholder: done ? 'למשל: חסר סבון / נוקה רק חלקית' : 'למשל: החדר היה נעול / לא היה זמן', 'aria-label': 'ההערה', maxlength: '300', 'data-keep': 'clnote' });
         ta.value = cur ? cur.text : '';
         var go = h('button', { class: 'btn small-btn', type: 'button', text: 'שמירת ההערה' });
         go.addEventListener('click', function () {
@@ -894,12 +989,13 @@
         if (mv && mv.st === 'rejected') box.appendChild(h('p', { class: 'cl-rej', text: '✗ הבקשה להעביר ל' + dayShort(mv.to) + ' לא אושרה.' }));
         box.appendChild(h('p', { class: 'small', text: admin ? 'רק הפעם: הפריט יעבור ליום שתבחרו, וביום הזה לא ייחשב חוסר.' :
           'הבקשה תישלח לאחראי. עד שהוא יאשר, הפריט נשאר ביום הזה.' }));
-        var to = '', opts = [];
+        var opts = [];
         for (var k = 0; k <= 7 && opts.length < 7; k++) { var d = U.addDays(td(), k); if (d !== date) opts.push([d, dayShort(d)]); }
-        box.appendChild(field('לאיזה יום?', chipsField(opts, to, function (v) { to = v; })));
-        var why = h('input', { type: 'text', placeholder: 'למה? (לא חובה)', 'aria-label': 'סיבה', maxlength: '200' });
+        box.appendChild(field('לאיזה יום?', chipsField(opts, ui.to, function (v) { ui.to = v; })));
+        var why = h('input', { type: 'text', placeholder: 'למה? (לא חובה)', 'aria-label': 'סיבה', maxlength: '200', 'data-keep': 'clwhy' });
         box.appendChild(why);
         box.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn small-btn', type: 'button', text: admin ? '↪ העברה' : '↪ שליחת בקשה לאחראי', onclick: function (ev) {
+          var to = ui.to;
           if (!to) { U.toast('צריך לבחור לאיזה יום.'); return; }
           moveAct({ op: 'request', ref: e.ref, w: e.w, from: date, to: to, reason: why.value.trim() }, ev.currentTarget,
             admin ? 'הועבר ל' + dayShort(to) + ' ✓' : 'הבקשה נשלחה לאחראי ✓');
@@ -908,6 +1004,55 @@
       el.appendChild(box);
       return null;
     };
+    fn.live = true;
+    return fn;
+  }
+  /** סימון בתוך החלון. סדר: "ביצעתי" ← "ביצעת את זה עכשיו?" ← כן (השעה עכשיו) / לא (בוחרים שעה). */
+  function markBox(date, e, mk, ord, admin, ui) {
+    var mb = h('div', { class: 'box cl-mark-box' });
+    var L = admin ? { ok: '✓ בוצע', no: '✗ לא בוצע', now: 'זה בוצע עכשיו?', when: 'באיזו שעה זה בוצע?' } :
+      { ok: '✓ ביצעתי', no: '✗ לא ביצעתי', now: 'ביצעת את זה עכשיו?', when: 'באיזו שעה ביצעת?' };
+    if (mk) {
+      ui.ask = '';
+      mb.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn secondary small-btn', type: 'button', text: 'ביטול הסימון', onclick: function () { setMark(date, e, 'undo'); U.toast('הסימון בוטל'); } })]));
+      return mb;
+    }
+    if (ord && ui.ask === 'now') {
+      mb.appendChild(h('h3', { text: L.now }));
+      mb.appendChild(h('div', { class: 'cl-ask' }, [
+        h('button', { class: 'btn', type: 'button', text: 'כן, עכשיו', onclick: function () { ui.ask = ''; U.closeSheet(); setMark(date, e, 'done', hmNow(), true); cheer(); } }),
+        h('button', { class: 'btn secondary', type: 'button', text: 'לא, בשעה אחרת', onclick: function () { ui.ask = 'time'; rerender(); } })
+      ]));
+      return mb;
+    }
+    if (ord && ui.ask === 'time') {
+      mb.appendChild(h('h3', { text: L.when }));
+      var tm = h('input', { type: 'time', class: 'ltr cl-time-in', 'aria-label': 'שעה', 'data-keep': 'cltime' });
+      if (date === td()) tm.max = hmNow();
+      mb.appendChild(tm);
+      mb.appendChild(h('div', { class: 'cl-ask' }, [
+        h('button', { class: 'btn', type: 'button', text: 'שמירה', onclick: function () {
+          var v = tm.value;
+          if (!/^\d\d:\d\d$/.test(v)) { U.toast('צריך לבחור שעה.'); tm.focus(); return; }
+          if (date === td() && minOf(v) > minOf(hmNow())) { U.toast(ERR.bad_time); tm.focus(); return; }
+          ui.ask = ''; U.closeSheet(); setMark(date, e, 'done', v, false); cheer();
+        } }),
+        h('button', { class: 'btn secondary', type: 'button', text: 'חזרה', onclick: function () { ui.ask = date === td() ? 'now' : ''; rerender(); } })
+      ]));
+      return mb;
+    }
+    mb.appendChild(h('div', { class: 'cl-ask' }, [
+      h('button', { class: 'btn ok-btn', type: 'button', 'data-mark': 'done', text: L.ok, onclick: function () {
+        if (!ord) { U.closeSheet(); setMark(date, e, 'done'); cheer(); return; }
+        ui.ask = date === td() ? 'now' : 'time'; rerender(); // יום קודם: ישר לבחירת השעה
+      } }),
+      h('button', { class: 'btn danger', type: 'button', 'data-mark': 'notdone', text: L.no, onclick: function () {
+        setMark(date, e, 'notdone');
+        U.toast('סומן "לא בוצע". כדאי לכתוב בהערה למה.');
+        setTimeout(function () { var t = document.querySelector('#sheet [data-keep="clnote"]'); if (t) t.focus(); }, 80);
+      } })
+    ]));
+    return mb;
   }
   function moveAct(req, btn, okMsg) {
     U.busy(btn, true);
@@ -923,7 +1068,7 @@
 
   function placeSheet(id) {
     var p = id ? place(id) : null;
-    var st = p ? { n: p.n, b: p.b, f: p.f, mine: p.mine, req: p.req, note: p.note } : { n: '', b: C.ix.buildings[0] || '', f: '', mine: true, req: 1, note: '' };
+    var st = p ? { n: p.n, b: p.b, f: p.f, mine: p.mine, req: p.req, note: p.note, det: p.det || '' } : { n: '', b: C.ix.buildings[0] || '', f: '', mine: true, req: 1, note: '', det: '' };
     return function (el) {
       U.sheetHead(el, p ? p.n : 'מקום חדש');
       if (p) { // מי מנקה, ומתי נוקה לאחרונה
@@ -938,7 +1083,7 @@
         rows.sort(function (a, b) { return a.date < b.date ? 1 : -1; });
         el.appendChild(h('div', { class: 'box' }, [h('h3', { text: 'סומן לאחרונה' })].concat(rows.length ? rows.slice(0, 10).map(function (m) {
           var w = worker(m.w), e = C.ix.ref[m.ref];
-          return h('p', { text: dayLabel(m.date) + ' – ' + (w ? w.name : '') + (e ? ' (' + e.t + ')' : '') });
+          return h('p', { class: isNo(m) ? 'bad-text' : '', text: (isNo(m) ? '✗ לא בוצע: ' : '') + dayLabel(m.date) + ' – ' + (w ? w.name : '') + (e ? ' (' + e.t + ')' : '') + (isDone(m) && w && w.kind === 'order' && markTime(m) ? ' · ' + markTime(m) : '') });
         }) : [h('p', { class: 'small', text: 'אין סימונים בחודשיים האחרונים.' })])));
         var N = notes(), nr = [];
         Object.keys(N).forEach(function (k) { var n = N[k], e = C.ix.ref[n.ref]; if (e && e.p.indexOf(p.id) >= 0) nr.push(n); });
@@ -973,12 +1118,15 @@
       el.appendChild(field('כמה פעמים בשבוע צריך לנקות', rq));
       var note = h('input', { type: 'text', value: st.note, placeholder: 'הערה (לא חובה), למשל: הדיירים מנקים', 'aria-label': 'הערה' });
       el.appendChild(field('הערה', note));
+      var det = h('textarea', { placeholder: 'למשל: הכיסאות במקום, השולחנות ריקים', 'aria-label': 'פירוט', maxlength: '600', class: 'cl-det-in' });
+      det.value = st.det;
+      el.appendChild(field('פירוט: מה צריך לעשות במקום (העובד רואה את זה כשהוא לוחץ)', det));
       var go = h('button', { class: 'btn', type: 'button', text: p ? 'שמירה' : 'הוספת המקום' });
       go.addEventListener('click', function () {
         var b = bs.value === '__new' ? nb.value.trim() : bs.value;
         if (!name.value.trim()) { U.toast(ERR.no_name); name.focus(); return; }
         if (!b) { U.toast(ERR.no_building); return; }
-        save('place', { id: p ? p.id : '', name: name.value.trim(), building: b, floor: fl.value.trim(), mine: mine.checked, req: Number(rq.value), note: note.value.trim() }, false, go);
+        save('place', { id: p ? p.id : '', name: name.value.trim(), building: b, floor: fl.value.trim(), mine: mine.checked, req: Number(rq.value), note: note.value.trim(), details: det.value.trim() }, false, go);
       });
       var acts = [go];
       if (p) acts.push(h('button', { class: 'btn danger', type: 'button', text: 'הסרת המקום', onclick: function (e) {
@@ -992,12 +1140,17 @@
 
   function workerSheet(id) {
     var w = id ? worker(id) : null;
-    var st = w ? { name: w.name, mode: w.mode, note: w.note, active: w.active } : { name: '', mode: 'kiosk', note: '', active: true };
+    var st = w ? { name: w.name, mode: w.mode, kind: w.kind || '', until: w.until || '', note: w.note, active: w.active } : { name: '', mode: 'kiosk', kind: '', until: '', note: '', active: true };
     return function (el) {
       U.sheetHead(el, w ? w.name : 'עובד ניקיון חדש');
       var name = h('input', { type: 'text', value: st.name, placeholder: 'שם מלא', 'aria-label': 'שם' });
       el.appendChild(field('שם', name));
       el.appendChild(field('איך מסמן', chipsField([['app', MODE.app], ['kiosk', MODE.kiosk], ['info', MODE.info]], st.mode, function (v) { st.mode = v; })));
+      el.appendChild(field('סוג העבודה', chipsField([['', KIND['']], ['order', KIND.order]], st.kind, function (v) { st.kind = v; })));
+      el.appendChild(h('p', { class: 'small cl-hint', text: 'סדר: לוחצים על מקום, רואים מה צריך לעשות בו, ומסמנים "ביצעתי" (עם השעה) או "לא ביצעתי".' }));
+      var until = h('input', { type: 'time', class: 'ltr', value: st.until, 'aria-label': 'עד שעה' });
+      el.appendChild(field('עד איזו שעה צריך לסיים (לא חובה)', until));
+      el.appendChild(h('p', { class: 'small cl-hint', text: 'אם יש שעה: חצי שעה לפני – תזכורת לעובד (אם יש לו אפליקציה). בשעה עצמה – התראה לאחראים אם משהו לא בוצע.' }));
       var note = h('input', { type: 'text', value: st.note, placeholder: 'למשל: ראשון עד חמישי, בוקר וצהריים', 'aria-label': 'הערה' });
       el.appendChild(field('הערה (ימים, שעות)', note));
       var act = h('input', { type: 'checkbox' });
@@ -1007,7 +1160,7 @@
       go.addEventListener('click', function () {
         if (!name.value.trim()) { U.toast(ERR.no_name); name.focus(); return; }
         if (w && w.active && !act.checked && !window.confirm('להפוך את ' + w.name + ' ללא פעיל?\nהוא ייעלם מהתכנית ומהמפה, והכניסה שלו לאפליקציה תבוטל.')) return;
-        save('worker', { id: w ? w.id : '', name: name.value.trim(), mode: st.mode, note: note.value.trim(), active: w ? act.checked : true }, false, go, function (r) {
+        save('worker', { id: w ? w.id : '', name: name.value.trim(), mode: st.mode, kind: st.kind, until: until.value || '', note: note.value.trim(), active: w ? act.checked : true }, false, go, function (r) {
           if (!w && st.mode === 'app') U.toast('נשמר ✓ עכשיו לוחצים על העובד ← "קוד הזמנה".');
           if (!w) C.planW = r.savedId;
         });
@@ -1067,6 +1220,13 @@
       el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: 'מחובר בתור: ' }), U.S.me.name]));
       var ib = U.installBox();
       if (ib) el.appendChild(ib);
+      if (U.S.me.scope === 'clean') el.appendChild(h('div', { class: 'box cl-push' }, U.pushHere() ? [
+        h('p', { class: 'ok-text', text: '🔔 התראות פעילות בטלפון הזה' }),
+        h('button', { class: 'btn secondary small-btn', type: 'button', text: 'התראת ניסיון', onclick: function (ev) { U.testPush(ev.currentTarget); } })
+      ] : [
+        h('p', { text: '🔔 התראות: תזכורת כשמתקרבת השעה לסיים.' }),
+        h('button', { class: 'btn small-btn', type: 'button', text: 'הפעלת התראות', onclick: function (ev) { U.enablePush(ev.currentTarget); } })
+      ]));
       el.appendChild(h('div', { class: 'actions' }, [
         h('button', { class: 'btn secondary', type: 'button', text: 'רענון', onclick: function (e) {
           var b = e.currentTarget; U.busy(b, true, 'מרענן…');
@@ -1121,6 +1281,22 @@
     '.cl-note-btn { flex: none; width: 50px; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); cursor: pointer; font: inherit; color: var(--muted);',
     '  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 19px; padding: 4px 0; }',
     '.cl-note-btn small { font-size: 10.5px; font-weight: 700; line-height: 1.15; }',
+    '.cl-item.notdone .ring { background: var(--bad); border-color: var(--bad); }',
+    '.cl-no { color: var(--bad); font-weight: 700; }',
+    '.cl-time { color: var(--ok); font-weight: 700; }',
+    '.cl-item .chev { flex: none; color: var(--muted); font-size: 22px; }',
+    '.cl-until { font-weight: 800; color: var(--brand); margin: 2px 0; }',
+    '.cl-card-sub { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }',
+    '.cl-det { background: var(--brand-soft); }',
+    '.cl-det p { margin: 4px 0 0; font-size: 17px; line-height: 1.5; }',
+    '.cl-ask { display: flex; gap: 8px; margin-top: 6px; }',
+    '.cl-ask .btn { flex: 1; }',
+    '.btn.ok-btn { background: var(--ok); border-color: var(--ok); color: #fff; }',
+    '.cl-time-in { font-size: 22px; width: 100%; margin-top: 4px; }',
+    '.cl-det-in { width: 100%; min-height: 70px; }',
+    '.cl-st { font-weight: 700; }',
+    '.cl-push { border: 2px solid var(--brand); }',
+    '.cl-push p { margin: 0 0 8px; font-weight: 600; }',
     '.cl-item.moved { opacity: .7; }',
     '.cl-item.moved .ring { border-style: dashed; color: var(--muted); }',
     '.cl-moved { color: var(--muted); font-weight: 700; }',

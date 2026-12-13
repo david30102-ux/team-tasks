@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.13.0';
+  var APP_VERSION = '2.14.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -3725,8 +3725,10 @@
     L = { step: 'code', code: '', name: '', needPhone: false, here: false };
     derive();
     render();
-    if (isScoped()) CLEAN.load(true); // עובד ניקיון / עמדה: בלי משימות ובלי התראות
-    else {
+    if (isScoped()) { // עובד ניקיון / עמדה: בלי משימות. עובד ניקיון: התראות (תזכורת), אם כבר אישר בטלפון הזה
+      CLEAN.load(true);
+      if (S.me.scope === 'clean') refreshPush();
+    } else {
       sync(true).then(function () { checkHash(); checkShare(); });
       refreshPush();
     }
@@ -3842,7 +3844,8 @@
       openSheet: openSheet, closeSheet: closeSheet, sheetHead: sheetHead, toast: toast, busy: busy, errText: errText, copyText: copyText,
       today: today, addDays: addDays, dateOf: dateOf, dayDiff: dayDiff, shortDate: shortDate, hebDate: hebDate, DAYS: DAYS,
       render: render, lostLogin: lostLogin, logout: logoutHere, firstName: firstName, prettyPhone: prettyPhone,
-      installBox: installBox, checkForUpdate: checkForUpdate, APP_URL: APP_URL, version: APP_VERSION
+      installBox: installBox, checkForUpdate: checkForUpdate, APP_URL: APP_URL, version: APP_VERSION,
+      enablePush: enablePush, pushHere: pushHere, testPush: testPush
     });
     derive();
     $('fab').addEventListener('click', function () { openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null)); });
@@ -3897,7 +3900,7 @@
         refreshPush();
         checkHash();
         checkShare();
-      }
+      } else if (S.me && S.me.scope === 'clean') refreshPush();
     }
     window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId }, ct: { vcard: parseVcard, intl: intlPhone, wa: waNumber, text: contactsText, share: checkShare } };
   }
