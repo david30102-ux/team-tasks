@@ -172,7 +172,7 @@
   }
   function isDone(m) { return !!m && m.st !== 'notdone'; }
   function isNo(m) { return !!m && m.st === 'notdone'; }
-  /** עובד סדר (יקיר): כל פריט נפתח לחלון עם פירוט, ומסמנים בו "ביצעתי" (עם שעה) או "לא ביצעתי". */
+  /** עובד סדר: כל פריט נפתח לחלון עם פירוט, ומסמנים בו "ביצעתי" (עם שעה) או "לא ביצעתי". */
   function isOrder(e) { var w = worker(e.w); return !!w && w.kind === 'order'; }
   /** הפירוט של המקומות בפריט (מה צריך לעשות). */
   function details(e) {
@@ -763,7 +763,7 @@
       });
       el.appendChild(h('div', { class: 'box cl-admins' }, [
         h('h3', { text: '👷 אחראי ניקיון' }),
-        h('p', { class: 'small', text: 'מנהלים רואים את הניקיון תמיד. כאן מוסיפים עוד אחראים (למשל אביעד): הם יקבלו את הלשונית "🧹 ניקיון".' }),
+        h('p', { class: 'small', text: 'מנהלים רואים את הניקיון תמיד. כאן מוסיפים עוד אחראים: הם יקבלו את הלשונית "🧹 ניקיון".' }),
         users.length ? list : h('p', { class: 'small', text: 'אין עובדים נוספים.' }),
         users.length ? h('button', { class: 'btn small-btn', type: 'button', text: 'שמירת האחראים', onclick: function (e) {
           var b = e.currentTarget; U.busy(b, true, 'שומר…');

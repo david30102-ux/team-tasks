@@ -2288,7 +2288,7 @@
     return x;
   }
   /** "מתי לשלוח לו התראה": מחר ב-8:30 (בלחיצה) או יום ושעה לבחירה. value(): ISO או null (שגיאה). */
-  function laterField(to) { // to: 'אליו' או 'לאביעד (האחראי/ת)'
+  function laterField(to) { // to: 'אליו' או 'לאחראי/ת'
     to = to || 'אליו';
     var td = today(), nm = nextWorkMorning();
     var mode = 'morning';
