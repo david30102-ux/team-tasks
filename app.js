@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.12.0';
+  var APP_VERSION = '2.13.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -374,7 +374,7 @@
     if (!S.token) return;
     if (isScoped()) { CLEAN.tick(); return; } // עובד ניקיון / עמדה: אין משימות
     if (S.outbox.length) flush(); else sync();
-    if (S.tab === 'clean' && window.CLEAN) CLEAN.tick();
+    if (S.me && S.me.cleanAdmin && window.CLEAN) CLEAN.tick(); // אחראי ניקיון: גם בלשונית אחרת (המונה של בקשות ההעברה)
   }
 
   function takeSnapshot(r) {
@@ -745,7 +745,7 @@
       tabs.push(['w:' + u.id, '👤 ' + firstName(u.name), n]);
     });
     if (isMgr()) tabs.push(['team', 'צוות', 0]);
-    if (S.me.cleanAdmin && window.CLEAN) tabs.push(['clean', '🧹 ניקיון', CLEAN.badge()]);
+    if (S.me.cleanAdmin && window.CLEAN) { var cb = CLEAN.badge(); tabs.push(['clean', cb ? '🧹' : '🧹 ניקיון', cb]); } // עם בקשות שמחכות: רק הסמל והמונה, כדי שהמספר לא ייחתך
     tabs.push(['history', 'היסטוריה', 0]);
     if (!tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine';
     var nav = $('tabs');
