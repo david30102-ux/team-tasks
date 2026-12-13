@@ -1150,7 +1150,7 @@
       el.appendChild(h('p', { class: 'small cl-hint', text: 'סדר: לוחצים על מקום, רואים מה צריך לעשות בו, ומסמנים "ביצעתי" (עם השעה) או "לא ביצעתי".' }));
       var until = h('input', { type: 'time', class: 'ltr', value: st.until, 'aria-label': 'עד שעה' });
       el.appendChild(field('עד איזו שעה צריך לסיים (לא חובה)', until));
-      el.appendChild(h('p', { class: 'small cl-hint', text: 'אם יש שעה: חצי שעה לפני – תזכורת לעובד (אם יש לו אפליקציה). בשעה עצמה – התראה לאחראים אם משהו לא בוצע.' }));
+      el.appendChild(h('p', { class: 'small cl-hint', text: 'אם יש שעה: חצי שעה לפני – תזכורת לעובד (אם יש לו אפליקציה). בשעה עצמה – התראה למנהל אם משהו לא בוצע.' }));
       var note = h('input', { type: 'text', value: st.note, placeholder: 'למשל: ראשון עד חמישי, בוקר וצהריים', 'aria-label': 'הערה' });
       el.appendChild(field('הערה (ימים, שעות)', note));
       var act = h('input', { type: 'checkbox' });
