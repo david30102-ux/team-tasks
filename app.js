@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.14.1';
+  var APP_VERSION = '2.15.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -147,7 +147,7 @@
   }
 
   // ================================================================ מצב
-  function emptyData() { return { ver: '', users: [], tasks: [], comments: [], files: [], series: [], quotes: [], settings: { quoteDays: 1 }, holy: [] }; }
+  function emptyData() { return { ver: '', users: [], tasks: [], comments: [], files: [], series: [], quotes: [], settings: { quoteDays: 1 }, holy: [], notes: [] }; }
   var S = {
     token: sget('token', ''),
     me: sget('me', null),
@@ -160,7 +160,7 @@
     net: 'ok',
     flushing: false, syncing: false, uploading: false, retryTimer: 0, dragging: false, renderLater: false
   };
-  var V = { tasks: [], users: [], series: [], comments: {}, files: {}, pending: {} }; // הנתונים מהשרת + פעולות שעוד לא נשלחו
+  var V = { tasks: [], users: [], series: [], comments: {}, files: {}, pending: {}, notes: [] }; // הנתונים מהשרת + פעולות שעוד לא נשלחו
 
   function derive() {
     V.users = S.data.users || [];
@@ -168,6 +168,7 @@
     V.series = (S.data.series || []).slice();
     V.allComments = (S.data.comments || []).slice();
     V.allFiles = (S.data.files || []).slice();
+    V.notes = (S.data.notes || []).map(function (n) { return Object.assign({}, n, { items: (n.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }) }); });
     V.pending = {};
     S.outbox.forEach(function (op) {
       applyLocal(V, op);
@@ -193,6 +194,15 @@
   /** מבצע פעולה על הנתונים במכשיר, בדיוק כמו שהשרת יבצע אותה. */
   function applyLocal(v, op) {
     var me = S.me ? S.me.id : '';
+    if (op.type === 'noteSave') { // פתק: מחליפים את כל התוכן
+      var nn = Object.assign({}, op.note, { updatedAt: op.at }), old = null;
+      delete nn.base;
+      v.notes = v.notes.filter(function (x) { if (x.id === nn.id) old = x; return x.id !== nn.id; });
+      nn.createdAt = old ? old.createdAt : op.at;
+      v.notes.push(nn);
+      return;
+    }
+    if (op.type === 'noteDel') { v.notes = v.notes.filter(function (x) { return x.id !== op.id; }); return; }
     if (op.type === 'create') {
       if (findTask(v, op.task.id)) return;
       var as = op.task.assigneeId || me;
@@ -301,7 +311,8 @@
     quiet: 'בשבת ובחג לא נשלחות התראות.',
     no_device: 'המכשיר עוד לא רשום להתראות. לחצו קודם "הפעלת התראות".',
     server_error: 'תקלה בשרת. נסו שוב, ואם זה חוזר, ספרו למנהל.',
-    no_server: 'השרת עוד לא הוגדר.'
+    no_server: 'השרת עוד לא הוגדר.',
+    too_many_notes: 'אפשר לשמור עד 300 פתקים. מחקו פתקים ישנים ונסו שוב.'
   };
   function errText(r) {
     var t = ERR[r && r.error] || ('שגיאה: ' + ((r && (r.message || r.error)) || 'לא ידועה'));
@@ -707,6 +718,9 @@
     $('who').textContent = S.me.name;
     var sc = isScoped();
     document.body.classList.toggle('scoped', sc);
+    $('btnNotes').classList.toggle('hidden', sc);
+    $('btnNotes').classList.toggle('on', S.tab === 'notes');
+    $('btnNotes').setAttribute('aria-pressed', S.tab === 'notes' ? 'true' : 'false');
     document.querySelector('.top .brandname').textContent = sc ? 'ניקיון' : 'משימות';
     if (sc) { CLEAN.renderScoped(); renderSync(); refreshSheet(); return; } // עובד ניקיון / עמדה: רק מסך הניקיון
     renderTabs();
@@ -747,7 +761,7 @@
     if (isMgr()) tabs.push(['team', 'צוות', 0]);
     if (S.me.cleanAdmin && window.CLEAN) { var cb = CLEAN.badge(); tabs.push(['clean', cb ? '🧹' : '🧹 ניקיון', cb]); } // עם בקשות שמחכות: רק הסמל והמונה, כדי שהמספר לא ייחתך
     tabs.push(['history', 'היסטוריה', 0]);
-    if (!tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine';
+    if (S.tab !== 'notes' && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים: נפתחים מהכפתור למעלה
     var nav = $('tabs');
     nav.textContent = '';
     nav.classList.toggle('many', tabs.length > 4);
@@ -766,8 +780,10 @@
     searchBar();
     el.textContent = '';
     $('fab').classList.toggle('hidden', S.tab === 'clean');
+    $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : 'משימה חדשה');
     var q = (LQ[S.tab] || '').trim();
     if (S.tab === 'clean') CLEAN.view(el);
+    else if (S.tab === 'notes') viewNotes(el, q);
     else if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
     else if (S.tab.indexOf('w:') === 0) viewWorker(el, S.tab.slice(2));
     else if (S.tab === 'given') viewGiven(el);
@@ -778,11 +794,11 @@
 
   // ---------------------------------------------------------------- חיפוש ב"שלי" / "נתתי" / "צוות"
   // תיבת החיפוש יושבת מחוץ ל-#view, כך שעדכון הרשימה לא סוגר את המקלדת באמצע הקלדה.
-  var LQ = { mine: '', given: '', team: '' };
-  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות' };
+  var LQ = { mine: '', given: '', team: '', notes: '' };
+  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים' };
   function searchBar() {
     var wrap = $('searchWrap'), qi = $('listQ'), x = $('listQx');
-    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr());
+    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0);
     wrap.classList.toggle('hidden', !on);
     if (!on) return;
     if (!qi.getAttribute('data-wired')) {
@@ -1625,6 +1641,297 @@
     hd.addEventListener('pointercancel', up);
   }
 
+
+  // ================================================================ פתקים אישיים
+  // פתק = דברים שצריך לרשום ואינם משימות. רק הכותב רואה אותו (גם לא המנהל).
+  // נשמר אוטומטית: כשסוגרים את הפתק, וכשיוצאים מהאפליקציה באמצע. טיוטה נשמרת בטלפון תוך כדי הקלדה.
+  var NOTE_ITEMS_MAX = 150;
+  var NE = null; // הפתק שפתוח לעריכה: {b, commit, resize}
+  function noteById(id) { for (var i = 0; i < V.notes.length; i++) if (V.notes[i].id === id) return V.notes[i]; return null; }
+  function noteSort(a, b) {
+    if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+    var x = a.updatedAt || '', y = b.updatedAt || '';
+    return x > y ? -1 : x < y ? 1 : 0;
+  }
+  /** הפתק כטקסט רגיל: רשימה = שורה לכל פריט עם ⬜ / ✅. */
+  function noteText(n) {
+    if (n.kind === 'list') return (n.items || []).map(function (i) { return (i.d ? '✅ ' : '⬜ ') + i.t; }).join('\n');
+    return n.body || '';
+  }
+  function noteWhen(iso) {
+    if (!iso) return '';
+    var d = isoDay(iso), y = new Date(iso).getFullYear() === new Date().getFullYear();
+    if (d === today()) return 'היום ' + timeOf(iso);
+    if (d === addDays(today(), -1)) return 'אתמול ' + timeOf(iso);
+    return y ? shortDate(d) : fullDate(iso);
+  }
+  var BULLET = /^\s*(?:[-•·▪◦–]|(?:\*|\d{1,2}[.)])(?=\s)|⬜|☐|✅|☑️?|✓|✔️?|\[[ xX]?\])\s*/; // "3.5 ק״ג" ו"*מודגש*" נשארים כמו שהם
+  var BULLET_DONE = /^\s*(?:✅|☑|✓|✔|\[[xX]\])/;
+  /** טקסט (כמה שורות) → פריטי רשימה. סימנים כמו "-", "1." או "✅" בתחילת שורה יורדים. */
+  function noteToItems(txt) {
+    return String(txt || '').split(/\r?\n/).map(function (line) {
+      var t = line.replace(BULLET, '').trim();
+      return t ? { t: t.slice(0, 300), d: BULLET_DONE.test(line) ? 1 : 0 } : null;
+    }).filter(function (x) { return x; });
+  }
+
+  function viewNotes(el, q) {
+    el.appendChild(h('div', { class: 'notes-top' }, [
+      h('div', { class: 'notes-h', text: '📝 הפתקים שלי' }),
+      h('div', { class: 'small', text: '🔒 רק אתם רואים את הפתקים שלכם. גם המנהל לא רואה אותם.' }),
+      h('div', { class: 'notes-new' }, [
+        h('button', { class: 'btn small-btn', type: 'button', text: '📝 פתק חדש', onclick: function () { openNote(null, 'text'); } }),
+        h('button', { class: 'btn small-btn secondary', type: 'button', text: '☑ רשימה חדשה', onclick: function () { openNote(null, 'list'); } })
+      ])
+    ]));
+    if (!V.notes.length) {
+      el.appendChild(h('div', { class: 'empty' }, [h('div', { class: 'big', text: '📝' }), h('b', { text: 'עוד אין פתקים.' }), h('br'),
+        'כאן רושמים דברים שצריך לזכור ואינם משימות: רשימת קניות, רעיונות, מספרים חשובים, סיכום שיחה.']));
+      return;
+    }
+    var nq = norm(q);
+    var list = V.notes.filter(function (n) {
+      return !nq || norm([n.title, n.body].concat((n.items || []).map(function (i) { return i.t; })).join('\n')).indexOf(nq) >= 0;
+    }).sort(noteSort);
+    if (!list.length) { el.appendChild(h('div', { class: 'empty', text: 'לא נמצאו פתקים עם "' + q + '".' })); return; }
+    var ul = h('ul', { class: 'list notes-list' });
+    list.forEach(function (n) { ul.appendChild(noteCard(n)); });
+    el.appendChild(ul);
+  }
+
+  function noteCard(n) {
+    var open = function () { openNote(n.id); };
+    var li = h('li', { class: 'note-card' + (n.pinned ? ' pinned' : ''), role: 'button', tabindex: '0', 'data-id': n.id, onclick: open,
+      onkeydown: function (e) { if (e.key === 'Enter') open(); } });
+    if (n.title) li.appendChild(h('div', { class: 'nc-title', text: n.title }));
+    var items = n.items || [], doneN = items.filter(function (i) { return i.d; }).length;
+    if (n.kind === 'list') {
+      var box = h('div', { class: 'nc-items' });
+      items.slice(0, 5).forEach(function (i) { box.appendChild(h('div', { class: 'nc-item' + (i.d ? ' done' : ''), text: (i.d ? '✅ ' : '⬜ ') + i.t })); });
+      if (items.length > 5) box.appendChild(h('div', { class: 'nc-more', text: '…ועוד ' + (items.length - 5) }));
+      if (items.length) li.appendChild(box);
+    } else if (n.body) li.appendChild(h('div', { class: 'nc-body', text: n.body }));
+    li.appendChild(h('div', { class: 'meta' }, [
+      n.pinned ? h('span', { class: 'chip', text: '📌 נעוץ' }) : null,
+      n.kind === 'list' && items.length ? h('span', { class: 'chip' + (doneN === items.length ? ' okc' : ''), text: '☑ ' + doneN + '/' + items.length }) : null,
+      h('span', { class: 'chip', text: 'עודכן ' + noteWhen(n.updatedAt) })
+    ]));
+    return li;
+  }
+
+  function openNote(id, kind) {
+    if (id && !noteById(id)) { toast('הפתק לא נמצא. ייתכן שנמחק.'); return; }
+    if (NE) { var ne = NE; NE = null; ne.commit(); }
+    openSheet(noteSheet(id, kind));
+  }
+
+  /** טיוטה שנשארה בטלפון (האפליקציה נסגרה באמצע כתיבה): נשמרת עכשיו. */
+  function restoreNoteDraft() {
+    var d = sget('noteDraft', null);
+    if (!d) return;
+    sdel('noteDraft');
+    var o = d.note;
+    if (!S.me || d.uid !== S.me.id || !o || !o.id) return;
+    if (!o.title && !String(o.body || '').trim() && !(o.items || []).length) return;
+    queue({ type: 'noteSave', note: Object.assign({ base: d.base || '' }, o) });
+  }
+
+  function noteSheet(id, kind) {
+    var src = id ? noteById(id) : null;
+    var st = src
+      ? { id: src.id, title: src.title || '', body: src.body || '', kind: src.kind === 'list' ? 'list' : 'text', items: (src.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }), pinned: !!src.pinned }
+      : { id: rid(), title: '', body: '', kind: kind === 'list' ? 'list' : 'text', items: [], pinned: false };
+    var base = src ? (src.updatedAt || '') : ''; // מתי עודכן כשפתחנו (כדי לא לדרוס שינוי ממכשיר אחר)
+    var existed = !!src;
+    var body = null, newItem = null, draftT = 0;
+
+    /** מה שנשמר (בלי לשנות את מה שעל המסך). */
+    function data() {
+      var o = { id: st.id, title: st.title.trim(), kind: st.kind, pinned: st.pinned };
+      if (st.kind === 'list') {
+        o.items = st.items.filter(function (i) { return i.t.trim(); }).map(function (i) { return { t: i.t.trim(), d: i.d ? 1 : 0 }; });
+        if (newItem && newItem.value.trim()) o.items = o.items.concat(noteToItems(newItem.value).map(function (i) { return { t: i.t, d: 0 }; })); // הוקלד ולא נוסף
+        o.items = o.items.slice(0, NOTE_ITEMS_MAX);
+      } else o.body = st.body.replace(/\s+$/, '');
+      return o;
+    }
+    function isEmpty(o) { return !o.title && !(o.body || '').trim() && !(o.items || []).length; }
+    var saved = JSON.stringify(data());
+
+    function draft() {
+      clearTimeout(draftT);
+      draftT = setTimeout(function () {
+        var js = JSON.stringify(data());
+        if (js === saved || !S.me) sdel('noteDraft');
+        else sset('noteDraft', { uid: S.me.id, base: base, note: JSON.parse(js) });
+      }, 400);
+    }
+    function commit(keepOpen) {
+      clearTimeout(draftT);
+      if (!S.token || !S.me) return;
+      var o = data(), js = JSON.stringify(o);
+      sdel('noteDraft');
+      if (js === saved) return;
+      var before = saved;
+      saved = js;
+      if (isEmpty(o)) { // כל התוכן נמחק: הפתק נמחק (עם אפשרות ביטול)
+        if (!existed) return;
+        existed = false; base = '';
+        queue({ type: 'noteDel', id: st.id });
+        if (!keepOpen) toast('הפתק הריק נמחק', 'ביטול', function () { queue({ type: 'noteSave', note: Object.assign({ base: '' }, JSON.parse(before)) }); });
+        return;
+      }
+      var op = { type: 'noteSave', note: Object.assign({ base: base }, o) };
+      queue(op);
+      base = op.at; existed = true;
+    }
+    function growBody() {
+      if (!body || !body.offsetParent) return;
+      var vh = window.visualViewport ? visualViewport.height : window.innerHeight;
+      grow(body, Math.max(160, vh - 250));
+    }
+
+    var b = function (el) {
+      sheetHead(el, '');
+      var h2 = el.querySelector('.sheet-head h2');
+      var setHead = function () { h2.textContent = st.kind === 'list' ? '☑ רשימה' : '📝 פתק'; };
+      setHead();
+      var title = h('input', { type: 'text', class: 'title-input note-title', maxlength: '120', placeholder: 'כותרת', autocomplete: 'off', enterkeyhint: 'next', 'aria-label': 'כותרת', value: st.title });
+      title.addEventListener('input', function () { st.title = title.value; draft(); });
+      title.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (body) body.focus(); else if (newItem) newItem.focus();
+      });
+      el.appendChild(title);
+      var wrap = h('div', { class: 'note-content' });
+      el.appendChild(wrap);
+      var clearBtn = null;
+      function updClear() {
+        if (!clearBtn) return;
+        var n = st.items.filter(function (i) { return i.d; }).length;
+        clearBtn.textContent = '🧹 הסרת המסומנים (' + n + ')';
+        clearBtn.classList.toggle('hidden', !n);
+      }
+      function itemRow(it) {
+        var cb = h('input', { type: 'checkbox', 'aria-label': 'סימון' });
+        cb.checked = !!it.d;
+        var tx = h('input', { type: 'text', class: 'ni-t', maxlength: '300', autocomplete: 'off', enterkeyhint: 'next', 'aria-label': 'פריט', value: it.t });
+        var row = h('div', { class: 'ni' + (it.d ? ' done' : '') });
+        cb.addEventListener('change', function () { it.d = cb.checked ? 1 : 0; row.classList.toggle('done', cb.checked); updClear(); draft(); });
+        tx.addEventListener('input', function () { it.t = tx.value; draft(); });
+        tx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); newItem.focus(); } });
+        add(row, [h('label', { class: 'ni-cbw' }, cb), tx,
+          h('button', { class: 'icon-btn small-x', type: 'button', 'aria-label': 'הסרת הפריט', text: '✕', onclick: function () {
+            st.items.splice(st.items.indexOf(it), 1); row.remove(); updClear(); draft();
+          } })]);
+        return row;
+      }
+      function content() {
+        wrap.textContent = '';
+        body = null; newItem = null; clearBtn = null;
+        if (st.kind === 'text') {
+          body = h('textarea', { class: 'note-body', maxlength: '10000', placeholder: 'כותבים כאן…', 'aria-label': 'תוכן הפתק' });
+          body.value = st.body;
+          body.addEventListener('input', function () { st.body = body.value; growBody(); draft(); });
+          wrap.appendChild(body);
+          setTimeout(growBody, 0);
+          return;
+        }
+        var ul = h('div', { class: 'ni-list' });
+        st.items.forEach(function (it) { ul.appendChild(itemRow(it)); });
+        wrap.appendChild(ul);
+        newItem = h('input', { type: 'text', class: 'ni-new', maxlength: '300', placeholder: '+ פריט חדש', autocomplete: 'off', enterkeyhint: 'enter', 'aria-label': 'פריט חדש' });
+        var addItems = function (list) {
+          var room = NOTE_ITEMS_MAX - st.items.length;
+          if (room <= 0) { toast('אפשר עד ' + NOTE_ITEMS_MAX + ' פריטים ברשימה אחת.'); return; }
+          if (list.length > room) toast('נוספו רק ' + room + ' פריטים (עד ' + NOTE_ITEMS_MAX + ' ברשימה).');
+          list.slice(0, room).forEach(function (it) { st.items.push(it); ul.appendChild(itemRow(it)); });
+          updClear(); draft();
+        };
+        var addIt = function () {
+          var list = noteToItems(newItem.value).map(function (i) { return { t: i.t, d: 0 }; });
+          newItem.value = '';
+          if (list.length) addItems(list);
+          newItem.focus();
+        };
+        newItem.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addIt(); } });
+        newItem.addEventListener('input', draft);
+        newItem.addEventListener('paste', function (e) { // הדבקה של כמה שורות (למשל מוואטסאפ) = פריט לכל שורה
+          var txt = e.clipboardData && e.clipboardData.getData('text');
+          if (!txt || !/\n/.test(txt.trim())) return;
+          e.preventDefault();
+          addItems(noteToItems(txt));
+        });
+        wrap.appendChild(h('div', { class: 'ni-add' }, [newItem, h('button', { class: 'btn small-btn secondary', type: 'button', text: '+ הוספה', onclick: addIt })]));
+        clearBtn = h('button', { class: 'link-btn ni-clear hidden', type: 'button', onclick: function () {
+          var prev = st.items.slice(), n = prev.filter(function (i) { return i.d; }).length;
+          st.items = st.items.filter(function (i) { return !i.d; });
+          content(); draft();
+          toast('הוסרו ' + (n === 1 ? 'פריט אחד' : n + ' פריטים'), 'ביטול', function () { st.items = prev; content(); draft(); });
+        } });
+        wrap.appendChild(clearBtn);
+        updClear();
+      }
+      content();
+
+      var pinBtn = h('button', { class: 'opt', type: 'button' });
+      var setPin = function () { pinBtn.classList.toggle('on', st.pinned); pinBtn.textContent = st.pinned ? '📌 נעוץ למעלה' : '📌 נעיצה למעלה'; };
+      setPin();
+      pinBtn.addEventListener('click', function () { st.pinned = !st.pinned; setPin(); draft(); });
+      var kindBtn = h('button', { class: 'opt', type: 'button' });
+      var setKind = function () { kindBtn.textContent = st.kind === 'list' ? '📝 להפוך לטקסט' : '☑ להפוך לרשימת סימון'; };
+      setKind();
+      kindBtn.addEventListener('click', function () {
+        if (st.kind === 'text') {
+          var items = noteToItems(st.body);
+          if (items.length > NOTE_ITEMS_MAX) { toast('הפתק ארוך מדי לרשימה (עד ' + NOTE_ITEMS_MAX + ' שורות).'); return; }
+          st.items = items; st.kind = 'list';
+        } else {
+          var cur = data();
+          st.body = (cur.items || []).map(function (i) { return (i.d ? '✓ ' : '') + i.t; }).join('\n');
+          st.items = []; st.kind = 'text';
+        }
+        setHead(); setKind(); content(); draft();
+        if (body) body.focus(); else if (newItem) newItem.focus();
+      });
+      el.appendChild(h('div', { class: 'extras note-tools' }, [
+        pinBtn, kindBtn,
+        h('button', { class: 'opt', type: 'button', text: '📤 שליחה / העתקה', onclick: function () {
+          var o = data(), txt = ((o.title ? o.title + '\n' : '') + noteText(o)).trim();
+          if (!txt) { toast('הפתק ריק.'); return; }
+          if (navigator.share && (IS_IOS || IS_ANDROID)) { navigator.share({ text: txt }).catch(function () {}); return; }
+          var done = function () { toast('הפתק הועתק. אפשר להדביק אותו בוואטסאפ או במייל.'); };
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt); done(); });
+          else { fallbackCopy(txt); done(); }
+        } }),
+        h('button', { class: 'opt', type: 'button', text: '➕ משימה מהפתק', onclick: function () {
+          var o = data(), lines = noteText(o).split('\n'), t = o.title;
+          if (!t) t = (lines.shift() || '').replace(/^(?:⬜|✅) /, '');
+          if (!t.trim()) { toast('הפתק ריק.'); return; }
+          openSheet(editSheet(null, { title: t.slice(0, 200), note: lines.join('\n').trim().slice(0, 2000) }));
+        } }),
+        h('button', { class: 'opt note-del', type: 'button', text: '🗑 מחיקה', onclick: function () {
+          if (!window.confirm('למחוק את הפתק?')) return;
+          var o = data(), was = existed;
+          clearTimeout(draftT); sdel('noteDraft');
+          NE = null; // לא שומרים בסגירה
+          closeSheet();
+          if (!was) return; // פתק חדש שעוד לא נשמר
+          queue({ type: 'noteDel', id: st.id });
+          toast('הפתק נמחק', 'ביטול', function () { queue({ type: 'noteSave', note: Object.assign({ base: '' }, o) }); });
+        } })
+      ]));
+      el.appendChild(h('p', { class: 'small note-foot', text: '🔒 רק אתם רואים את הפתק. הוא נשמר אוטומטית.' +
+        (src && src.updatedAt ? ' עודכן ' + noteWhen(src.updatedAt) + '.' : '') }));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: '✓ סיום', onclick: closeSheet })]));
+      if (src) return null; // פתק קיים: בלי להקפיץ מקלדת
+      return st.kind === 'list' ? newItem : body;
+    };
+    NE = { b: b, commit: commit, resize: growBody };
+    return b;
+  }
+
   // ================================================================ חלונות
   // כל חלון: {b: הפונקציה שבונה אותו, node: התוכן שנבנה, y: מיקום הגלילה}.
   // חלון שמתחת לחלון אחר נשמר כמו שהוא (עם מה שהוקלד בו), ולא נבנה מחדש כשחוזרים אליו.
@@ -1675,6 +1982,7 @@
   function showTop(focus) {
     var wrap = $('sheetWrap'), box = $('sheetBox');
     stopRecording();
+    if (NE && !stack.some(function (x) { return x.b === NE.b; })) { var ne = NE; NE = null; ne.commit(); } // פתק שנסגר (✕, חזרה, נגיעה בחוץ): נשמר
     if (!stack.length) {
       wrap.classList.add('hidden');
       $('sheet').textContent = '';
@@ -3848,7 +4156,17 @@
       enablePush: enablePush, pushHere: pushHere, testPush: testPush
     });
     derive();
-    $('fab').addEventListener('click', function () { openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null)); });
+    $('fab').addEventListener('click', function () {
+      if (S.tab === 'notes') { openNote(null, 'text'); return; }
+      openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null));
+    });
+    $('btnNotes').addEventListener('click', function () { // פתקים: לחיצה נוספת מחזירה ללשונית הקודמת
+      if (S.tab === 'notes') S.tab = S.prevTab || 'mine';
+      else { S.prevTab = S.tab; S.tab = 'notes'; }
+      sset('tab', S.tab);
+      render();
+      window.scrollTo(0, 0);
+    });
     $('btnSettings').addEventListener('click', function () { openSheet(isScoped() ? CLEAN.settingsSheet() : settingsSheet()); });
     $('syncState').addEventListener('click', function () {
       if (S.outbox.length) { flush(); toast('מנסים לשמור שוב. השינויים שמורים בטלפון ולא יאבדו.'); }
@@ -3863,6 +4181,7 @@
         w.style.top = vv.offsetTop + 'px';
         w.style.height = vv.height + 'px';
         w.style.bottom = 'auto';
+        if (NE && NE.resize) NE.resize(); // פתק פתוח: תיבת הטקסט מתאימה את עצמה למקלדת
         var a = document.activeElement;
         if (e && e.type === 'resize' && a && w.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
           setTimeout(function () { try { a.scrollIntoView({ block: 'nearest' }); } catch (x) { /* לא חשוב */ } }, 50);
@@ -3875,7 +4194,7 @@
     initDrop();
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && stack.length) closeSheet(); });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden) return;
+      if (document.hidden) { if (NE) NE.commit(true); return; } // יוצאים מהאפליקציה באמצע כתיבת פתק: נשמר
       tick();
       render(); // "היום" ו"פתוחה כבר" מתעדכנים
       if (swReg && Date.now() - lastSwCheck > 30 * 60000) { lastSwCheck = Date.now(); swReg.update().catch(function () {}); }
@@ -3894,6 +4213,7 @@
     render();
     initSW();
     if (S.token) {
+      if (!isScoped()) restoreNoteDraft();
       tick();
       if (!isScoped()) {
         processUploads();
@@ -3902,7 +4222,7 @@
         checkShare();
       } else if (S.me && S.me.scope === 'clean') refreshPush();
     }
-    window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId }, ct: { vcard: parseVcard, intl: intlPhone, wa: waNumber, text: contactsText, share: checkShare } };
+    window.TT = { S: S, V: V, flush: flush, sync: sync, version: APP_VERSION, parsePasted: parsePasted, acceptLate: acceptLate, makeAttachment: makeAttachment, queueUpload: queueUpload, ruleText: ruleText, hebParts: hebParts, openTask: openTask, render: render, cal: { parseIcs: parseIcs, items: calItems, unzip: unzipIcs, id: calId }, ct: { vcard: parseVcard, intl: intlPhone, wa: waNumber, text: contactsText, share: checkShare }, notes: { open: openNote, editor: function () { return NE; }, toItems: noteToItems, restore: restoreNoteDraft } };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

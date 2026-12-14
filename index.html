@@ -387,6 +387,36 @@
   .ct-add { display: flex; flex-wrap: wrap; gap: 8px; }
   .ct-add input { flex: 1 1 120px; width: auto; min-width: 0; }
   .ct-pick { display: block; margin-bottom: 8px; }
+  /* פתקים אישיים */
+  .notes-btn { background: rgba(255,255,255,.16); border: 0; color: inherit; font-weight: 700; font-size: 15px; border-radius: 999px; padding: 6px 12px; min-height: 40px; cursor: pointer; white-space: nowrap; flex: none; }
+  .notes-btn.on { background: var(--card); color: var(--brand); }
+  .notes-top { margin: 12px 4px 10px; }
+  .notes-h { font-size: 18px; font-weight: 800; }
+  .notes-new { display: flex; gap: 8px; margin-top: 10px; }
+  .notes-new .btn { flex: 1; }
+  .note-card { background: var(--card); border-radius: 14px; padding: 10px 14px; box-shadow: var(--shadow); cursor: pointer; border-inline-start: 5px solid var(--brand); min-height: 52px; }
+  .note-card.pinned { border-inline-start-color: var(--warn); }
+  .nc-title { font-weight: 700; overflow-wrap: anywhere; }
+  .nc-body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .nc-items { margin-top: 2px; }
+  .nc-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nc-item.done { text-decoration: line-through; color: var(--muted); }
+  .nc-more { color: var(--muted); font-size: 14px; }
+  .note-title { margin-top: 4px; }
+  .note-content { margin-top: 10px; }
+  .note-body { min-height: 160px; resize: none; display: block; line-height: 1.5; }
+  .ni-list { display: flex; flex-direction: column; }
+  .ni { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
+  .ni-cbw { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .ni-cbw input { width: 22px; height: 22px; margin: 0; cursor: pointer; }
+  .ni input.ni-t { flex: 1; min-width: 0; border: 0; background: transparent; min-height: 44px; padding: 8px 4px; border-radius: 8px; }
+  .ni.done input.ni-t { text-decoration: line-through; color: var(--muted); }
+  .ni-add { display: flex; gap: 8px; margin-top: 10px; }
+  .ni-add input { flex: 1; min-width: 0; }
+  .ni-clear { margin-top: 4px; padding-inline-start: 0; }
+  .note-tools { margin-top: 14px; }
+  .note-del { color: var(--bad); }
+  .note-foot { margin: 12px 2px 0; }
 </style>
 </head>
 <body>
@@ -396,6 +426,7 @@
     <header class="top">
       <div class="grow"><span class="brandname">משימות</span><span id="who" class="who"></span></div>
       <button id="syncState" class="sync hidden" type="button"></button>
+      <button id="btnNotes" class="notes-btn hidden" type="button" aria-label="פתקים" aria-pressed="false">📝 פתקים</button>
       <button id="btnSettings" class="icon-btn" type="button" aria-label="הגדרות">⚙</button>
     </header>
     <div id="banner" class="banner hidden"></div>
