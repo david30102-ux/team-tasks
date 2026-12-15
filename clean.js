@@ -1,6 +1,6 @@
 /* מעקב ניקיון – המסך (קובץ נפרד מהמשימות). נטען לפני app.js; app.js מפעיל אותו עם הכלים שלו (CLEAN.setup).
  * שלושה מצבים:
- *  - אחראי ניקיון (מנהל / מי שהמנהל הוסיף): לשונית "🧹 ניקיון" באפליקציית המשימות – היום, מפה, טבלה, תכנית, עובדים.
+ *  - אחראי ניקיון (מנהל / מי שהמנהל הוסיף): לשונית "🧹 ניקיון" באפליקציית המשימות – היום, משימות, דף שבועי, טבלה, מפה, תכנית, עובדים.
  *  - עובד ניקיון עם אפליקציה (scope=clean): רק הרשימה שלו, עם כפתור גדול "בוצע".
  *  - עמדה (scope=kiosk, טלפון המשרד): בוחרים עובד ומסמנים בשבילו.
  * כל טקסט בעברית, מימין לשמאל. */
@@ -12,6 +12,7 @@
     data: null, loading: false, loadP: null, lastLoad: 0, err: '',
     q: [], sending: false, net: 'ok',
     sub: 'today', date: '', mapMode: 'day', planW: '', wDate: '', kioskW: '', kioskT: 0, ix: null,
+    wk: '', tSel: {}, tDone: false, tFromDay: false, // הדף השבועי: תחילת השבוע שמוצג. משימות: מה נבחר לשיבוץ, והאם הגיעו ממסך היום
     tb: { b: '', w: '', miss: false, x: 0, y: 0 } // הטבלה: סינון (בניין, עובד, רק מה שחסר) ומיקום הגלילה
   };
   var DAYN = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'מוצאי שבת'];
@@ -25,6 +26,7 @@
     forbidden: 'אין לכם הרשאה לפעולה הזו.', not_found: 'הפריט לא נמצא (אולי נמחק). רעננו את המסך.',
     already_done: 'הפריט כבר סומן כבוצע ביום הזה.', already_moved: 'כבר יש בקשה להעביר את הפריט הזה.', moved: 'הפריט הועבר ליום אחר.',
     to_passed: 'היום שאליו ביקשו להעביר כבר עבר. אפשר להעביר בעצמכם ליום אחר.', not_pending: 'הבקשה כבר טופלה. רעננו את המסך.',
+    task_taken: 'אחת המשימות כבר שובצה או נמחקה. הרשימה עודכנה – בדקו ונסו שוב.',
     changed: 'התא השתנה בינתיים (מישהו אחר ערך אותו). הטבלה עודכנה – בדקו ונסו שוב.',
     bad_time: 'השעה לא תקינה (אי אפשר לבחור שעה שעוד לא הגיעה).'
   };
@@ -45,8 +47,8 @@
     window.addEventListener('online', function () { if (U.S.token) flushQ(); });
   }
   function clear() {
-    C.data = null; C.q = []; C.ix = null; C.kioskW = ''; C.wDate = ''; C.date = '';
-    ['clData', 'clQ'].forEach(U.sdel);
+    C.data = null; C.q = []; C.ix = null; C.kioskW = ''; C.wDate = ''; C.date = ''; C.wk = ''; C.tSel = {};
+    ['clData', 'clQ', 'clTaskW', 'clWkW'].forEach(U.sdel);
   }
   function scoped() { return !!(U.S.me && U.S.me.scope); }
   function rerender() { if (U.S.token && U.S.me) U.render(); }
@@ -81,7 +83,7 @@
   }
   function setData(r) {
     var d = {};
-    ['ver', 'today', 'from', 'mode', 'places', 'workers', 'items', 'old', 'extras', 'marks', 'notes', 'moves', 'holy', 'me', 'admins', 'isManager', 'names', 'users', 'kiosk'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
+    ['ver', 'today', 'from', 'mode', 'places', 'workers', 'items', 'old', 'tasks', 'extras', 'marks', 'notes', 'moves', 'holy', 'me', 'admins', 'isManager', 'names', 'users', 'kiosk'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
     C.data = d;
     U.sset('clData', d);
     index();
@@ -451,12 +453,14 @@
     }
     if (Date.now() - C.lastLoad > 60000 && !C.loading) load();
     qBar(el);
-    var subs = [['today', 'היום'], ['map', 'מפה'], ['table', 'טבלה'], ['plan', 'תכנית'], ['workers', 'עובדים']];
+    var subs = [['today', 'היום'], ['tasks', 'משימות'], ['week', 'דף שבועי'], ['table', 'טבלה'], ['map', 'מפה'], ['plan', 'תכנית'], ['workers', 'עובדים']];
     el.appendChild(h('div', { class: 'cl-sub' }, subs.map(function (s) {
-      return h('button', { class: 'opt' + (C.sub === s[0] ? ' on' : ''), type: 'button', 'data-sub': s[0], onclick: function () { C.sub = s[0]; U.sset('clSub', C.sub); rerender(); } }, s[1]);
+      return h('button', { class: 'opt' + (C.sub === s[0] ? ' on' : ''), type: 'button', 'data-sub': s[0], onclick: function () { C.sub = s[0]; C.tFromDay = false; U.sset('clSub', C.sub); rerender(); } }, s[1]);
     })));
     if (!C.date) C.date = td();
     if (C.sub === 'map') viewMap(el);
+    else if (C.sub === 'tasks') viewTasks(el);
+    else if (C.sub === 'week') viewWeek(el);
     else if (C.sub === 'table') viewTable(el);
     else if (C.sub === 'plan') viewPlan(el);
     else if (C.sub === 'workers') viewWorkers(el);
@@ -477,7 +481,9 @@
     var date = C.date, M = marks(), future = date > td(), past = date < td();
     movesBox(el);
     dateNav(el);
+    var openN = (D().tasks || []).filter(function (t) { return !t.x; }).length;
     el.appendChild(h('div', { class: 'actions cl-top-acts' }, [
+      openN ? h('button', { class: 'btn secondary small-btn', type: 'button', text: '📋 שיבוץ מהרשימה (' + openN + ')', onclick: function () { C.sub = 'tasks'; C.tFromDay = true; U.sset('clSub', C.sub); rerender(); window.scrollTo(0, 0); } }) : null,
       h('button', { class: 'btn secondary small-btn', type: 'button', text: '+ משימת ניקיון חד־פעמית', onclick: function () { U.openSheet(extraSheet(null, { date: date < td() ? td() : date })); } })
     ]));
     if (isHoly(date)) { el.appendChild(h('div', { class: 'empty' }, [h('div', { class: 'big', text: '🕯️' }), 'חג – אין ניקיון מתוכנן.'])); return; }
@@ -552,6 +558,341 @@
   }
   function byText(m) { return m.via === 'kiosk' ? 'בעמדה' : m.via === 'self' ? 'באפליקציה' : 'ע״י ' + ((D().names || {})[m.by] || ''); }
   function timeOf(iso) { var d = new Date(iso); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+
+  // ---------------------------------------------------------------- רשימת המשימות המיוחדות (משותפת לאחראים)
+  /** המשימות לפי מצב: open (ממתינות לשיבוץ), given (שובצו), done (בוצעו). */
+  function tasksByState(M) {
+    var r = { open: [], given: [], done: [] };
+    (D().tasks || []).forEach(function (t) {
+      var x = t.x ? C.ix.ref[t.x] : null;
+      if (!x) { r.open.push({ t: t }); return; }
+      var o = { t: t, x: x, mk: M[x.date + '|' + x.id] };
+      r[isDone(o.mk) ? 'done' : 'given'].push(o);
+    });
+    r.open.sort(function (a, b) { return a.t.at < b.t.at ? -1 : 1; });
+    r.given.sort(function (a, b) { return a.x.date < b.x.date ? -1 : 1; });
+    r.done.sort(function (a, b) { return a.x.date < b.x.date ? 1 : -1; });
+    return r;
+  }
+  function viewTasks(el) {
+    var T = tasksByState(marks()), sel = C.tSel;
+    Object.keys(sel).forEach(function (id) { if (!T.open.some(function (o) { return o.t.id === id; })) delete sel[id]; });
+    el.appendChild(h('div', { class: 'sec' }, [h('span', { text: 'ממתינות לשיבוץ (' + T.open.length + ')' }),
+      h('button', { class: 'btn small-btn', type: 'button', text: '+ משימות חדשות', onclick: function () { U.openSheet(newTasksSheet()); } })]));
+    el.appendChild(h('p', { class: 'small cl-hint', text: 'עובד מבקש משימות? לוחצים על מה שרוצים לתת לו, ואז "שיבוץ".' }));
+    if (!T.open.length) el.appendChild(h('div', { class: 'empty', text: 'אין כרגע משימות שמחכות לשיבוץ.' }));
+    var box = h('div', { class: 'cl-list' });
+    T.open.forEach(function (o) {
+      var t = o.t, on = !!sel[t.id], names = placeNames(t.p), by = (D().names || {})[t.by];
+      box.appendChild(h('div', { class: 'cl-row' }, [
+        h('button', { class: 'cl-item cl-task' + (on ? ' sel' : ''), type: 'button', 'data-task': t.id, 'aria-pressed': on ? 'true' : 'false',
+          onclick: function () { if (sel[t.id]) delete sel[t.id]; else sel[t.id] = 1; rerender(); } }, [
+          h('span', { class: 'ring', text: on ? '✓' : '' }),
+          h('span', { class: 'cl-b' }, [
+            h('span', { class: 'cl-t', text: t.t }),
+            h('span', { class: 'cl-m' }, [
+              names.length ? h('span', { class: 'chip', text: '📍 ' + names.join(' · ') }) : null,
+              t.note ? h('span', { class: 'chip', text: 'ℹ️ ' + t.note }) : null,
+              h('span', { class: 'chip', text: 'נרשמה ' + U.shortDate(ymdOf(new Date(t.at))) + (by ? ' ע״י ' + U.firstName(by) : '') })
+            ])
+          ])
+        ]),
+        h('button', { class: 'cl-note-btn', type: 'button', 'data-tedit': t.id, 'aria-label': 'עריכה: ' + t.t, onclick: function () { U.openSheet(taskSheet(t)); } }, [h('span', { text: '✎' }), h('small', { text: 'עריכה' })])
+      ]));
+    });
+    el.appendChild(box);
+    var ids = Object.keys(sel);
+    if (ids.length) el.appendChild(h('div', { class: 'cl-tbar2' }, [
+      h('button', { class: 'btn', type: 'button', text: ids.length === 1 ? 'שיבוץ המשימה לעובד' : 'שיבוץ ' + ids.length + ' משימות לעובד', onclick: function () { U.openSheet(assignSheet(ids)); } }),
+      h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', 'aria-label': 'ביטול הבחירה', onclick: function () { C.tSel = {}; rerender(); } })
+    ]));
+
+    if (T.given.length) {
+      el.appendChild(h('div', { class: 'sec' }, h('span', { text: 'שובצו ועוד לא בוצעו (' + T.given.length + ')' })));
+      T.given.forEach(function (o) {
+        var x = o.x, w = worker(x.w), no = isNo(o.mk), late = no || x.date < td();
+        el.appendChild(h('div', { class: 'box cl-given' + (late ? ' late' : ''), 'data-given': o.t.id }, [
+          h('div', { class: 'cl-t', text: x.t }),
+          h('div', { class: 'small', text: (w ? w.name : '') + ' · ' + dayShort(x.date) }),
+          h('div', { class: late ? 'bad-text' : 'small', text: no ? '✗ סומן "לא בוצע"' : late ? 'לא סומן אם בוצע' : 'עוד לא סומן' }),
+          h('div', { class: 'cl-mv-acts' }, [
+            x.date <= td() ? h('button', { class: 'btn ok small-btn', type: 'button', text: '✓ בוצע', onclick: function () { setMark(x.date, { ref: x.id, w: x.w }, 'done'); U.toast('סומן כבוצע ✓'); } }) : null,
+            h('button', { class: 'btn secondary small-btn', type: 'button', text: '↩ חזרה לרשימה', onclick: function (ev) { save('unassign', { id: o.t.id }, false, ev.currentTarget, function () { U.toast('המשימה חזרה לרשימה ✓'); }); } }),
+            x.date >= td() ? h('button', { class: 'btn secondary small-btn', type: 'button', text: '✎ שינוי', onclick: function () { U.openSheet(extraSheet(x)); } }) : null
+          ])
+        ]));
+      });
+    }
+    if (T.done.length) {
+      var dt = h('details', { class: 'cl-done' }, [h('summary', { text: '✓ בוצעו (' + T.done.length + ')' })].concat(T.done.map(function (o) {
+        var w = worker(o.x.w);
+        return h('p', {}, [h('b', { text: o.x.t }), ' – ' + (w ? w.name : '') + ' · ' + dayLabel(o.x.date)]);
+      })));
+      if (C.tDone) dt.open = true;
+      dt.addEventListener('toggle', function () { C.tDone = dt.open; });
+      el.appendChild(dt);
+    }
+  }
+  function newTasksSheet() {
+    return function (el) {
+      U.sheetHead(el, 'משימות מיוחדות חדשות');
+      var ta = h('textarea', { class: 'cl-newtasks', placeholder: 'למשל:\nניקוי חלונות בספרייה\nסידור המחסן', 'aria-label': 'משימות חדשות, כל שורה היא משימה' });
+      el.appendChild(field('כל שורה היא משימה נפרדת', ta));
+      var go = h('button', { class: 'btn', type: 'button', text: 'הוספה לרשימה' });
+      go.addEventListener('click', function () {
+        var l = ta.value.split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+        if (!l.length) { U.toast(ERR.no_title); ta.focus(); return; }
+        if (l.length > 40) { U.toast('אפשר להוסיף עד 40 משימות בבת אחת.'); return; }
+        save('task', { titles: l }, false, go);
+      });
+      el.appendChild(h('div', { class: 'actions' }, go));
+      el.appendChild(h('p', { class: 'small', text: 'פרטים ומקום אפשר להוסיף אחר כך, בכפתור ✎ ליד המשימה.' }));
+      return ta;
+    };
+  }
+  function taskSheet(t) {
+    var p = t.p.slice();
+    return function (el) {
+      U.sheetHead(el, 'עריכת משימה מיוחדת');
+      var title = h('input', { type: 'text', class: 'title-input', value: t.t, maxlength: '120', 'aria-label': 'מה צריך לעשות' });
+      el.appendChild(field('מה צריך לעשות', title));
+      var note = h('textarea', { placeholder: 'פרטים נוספים (לא חובה)', 'aria-label': 'פרטים', maxlength: '300' });
+      note.value = t.note;
+      el.appendChild(field('פרטים', note));
+      el.appendChild(field('איפה (לא חובה)', placesField(p)));
+      var go = h('button', { class: 'btn', type: 'button', text: 'שמירה' });
+      go.addEventListener('click', function () {
+        if (!title.value.trim()) { U.toast(ERR.no_title); title.focus(); return; }
+        save('task', { id: t.id, title: title.value.trim(), note: note.value.trim(), places: p }, false, go);
+      });
+      el.appendChild(h('div', { class: 'actions' }, [go, h('button', { class: 'btn danger', type: 'button', text: 'מחיקה מהרשימה', onclick: function (ev) {
+        if (!window.confirm('למחוק את "' + t.t + '" מהרשימה?')) return;
+        save('task', { id: t.id }, true, ev.currentTarget);
+      } })]));
+      return null;
+    };
+  }
+  /** למי ומתי. ברירת המחדל: העובד שנבחר בפעם הקודמת. */
+  function assignSheet(ids) {
+    var list = (D().tasks || []).filter(function (t) { return ids.indexOf(t.id) >= 0; });
+    var st = { date: C.tFromDay && C.date >= td() ? C.date : td() };
+    return function (el) {
+      U.sheetHead(el, list.length === 1 ? 'שיבוץ משימה' : 'שיבוץ ' + list.length + ' משימות');
+      el.appendChild(h('div', { class: 'box' }, list.map(function (t) { return h('p', { text: '⭐ ' + t.t }); })));
+      var last = worker(U.sget('clTaskW', ''));
+      var ws = workerSelect(last && last.active && last.mode !== 'info' ? last.id : '', function (w) { return w.mode !== 'info'; });
+      el.appendChild(field('למי', ws));
+      var opts = [];
+      for (var k = 0; k <= 7; k++) { var d = U.addDays(td(), k); opts.push([d, dayShort(d)]); }
+      var dIn = h('input', { type: 'date', value: st.date, min: td(), 'aria-label': 'תאריך אחר' });
+      var dc = chipsField(opts, st.date, function (v) { st.date = v; dIn.value = v; });
+      dIn.addEventListener('change', function () {
+        if (!dIn.value) return;
+        st.date = dIn.value;
+        Array.prototype.forEach.call(dc.children, function (b) { b.classList.toggle('on', b.getAttribute('data-v') === st.date); });
+      });
+      el.appendChild(field('מתי', h('div', {}, [dc, h('div', { class: 'two' }, dIn)])));
+      var go = h('button', { class: 'btn', type: 'button', text: 'שיבוץ' });
+      go.addEventListener('click', function () {
+        if (!ws.value) { U.toast(ERR.bad_worker); return; }
+        U.sset('clTaskW', ws.value);
+        save('assign', { ids: ids, workerId: ws.value, date: st.date }, false, go, function () {
+          C.tSel = {};
+          if (C.tFromDay) { C.tFromDay = false; C.sub = 'today'; U.sset('clSub', C.sub); C.date = st.date; } // הגיעו ממסך היום: חוזרים אליו
+          rerender();
+          U.toast('שובץ: ' + worker(ws.value).name + ', ' + dayShort(st.date) + ' ✓');
+        });
+      });
+      el.appendChild(h('div', { class: 'actions' }, go));
+      return null;
+    };
+  }
+
+  // ---------------------------------------------------------------- דף שבועי: הדפסה, והזנה של מה שהעובד מילא בדף
+  function weekStart(d) { return U.addDays(d, -dow(d)); }
+  function weekWorkers() { return workersSorted().filter(function (w) { return isCleaner(w) && w.mode !== 'info'; }); }
+  /** הימים שבדף: א–ה לעובד שעובד באמצע השבוע, ועוד כל יום שיש בו משהו. */
+  function weekDays(w, start) {
+    var plan = [0, 1, 2, 3, 4, 5, 6].map(function (d) { return D().items.some(function (i) { return i.w === w.id && i.d === d; }); });
+    var mid = plan.slice(0, 5).some(function (x) { return x; });
+    var r = [0, 1, 2, 3, 4, 5, 6].filter(function (d) { return plan[d] || (mid && d < 5) || (start && expected(U.addDays(start, d), w.id).length); });
+    return r.length ? r : [0, 1, 2, 3, 4];
+  }
+  function weekText(s) { return U.shortDate(s) + '–' + U.shortDate(U.addDays(s, 6)); }
+  function viewWeek(el) {
+    var ws = weekWorkers();
+    if (!ws.length) { el.appendChild(h('div', { class: 'empty', text: 'אין עובדים שמסמנים ביצוע.' })); return; }
+    var last = U.sget('clWkW', ''), w = ws.filter(function (x) { return x.id === last; })[0] || ws[0], cur = weekStart(td());
+    if (!C.wk) C.wk = cur;
+    var start = C.wk, M = marks(), N = notes();
+    var sel = workerSelect(w.id, function (x) { return ws.indexOf(x) >= 0; });
+    sel.addEventListener('change', function () { U.sset('clWkW', sel.value); rerender(); });
+    el.appendChild(h('div', { class: 'cl-tbar' }, [sel, h('button', { class: 'btn secondary small-btn', type: 'button', text: '🖨️ הדפסת הדף', onclick: function () { U.openSheet(paperSheet(w.id, start)); } })]));
+    el.appendChild(h('div', { class: 'cl-nav' }, [
+      h('button', { class: 'icon-btn cl-arrow', type: 'button', 'aria-label': 'שבוע קודם', text: '›', disabled: start <= U.addDays(cur, -49), onclick: function () { C.wk = U.addDays(start, -7); rerender(); } }),
+      h('div', { class: 'grow' }, [
+        h('div', { class: 'cl-nav-d', text: (start === cur ? 'השבוע · ' : start === U.addDays(cur, -7) ? 'שבוע שעבר · ' : '') + weekText(start) }),
+        start !== cur ? h('button', { class: 'link-btn', type: 'button', text: 'חזרה לשבוע הזה', onclick: function () { C.wk = cur; rerender(); } }) : null
+      ]),
+      h('button', { class: 'icon-btn cl-arrow', type: 'button', 'aria-label': 'שבוע הבא', text: '‹', disabled: start >= U.addDays(cur, 28), onclick: function () { C.wk = U.addDays(start, 7); rerender(); } })
+    ]));
+    el.appendChild(h('p', { class: 'small cl-hint', text: 'הזנה מהדף: לחיצה אחת = ✓ בוצע, שתיים = ✗ לא בוצע, שלוש = ריק. הכל נשמר לבד.' }));
+    var grid = h('div', { class: 'cl-wk' }), days = weekDays(w, start);
+    grid.style.setProperty('--n', days.length);
+    days.forEach(function (d) { grid.appendChild(weekCol(w, U.addDays(start, d), M, N)); });
+    el.appendChild(grid);
+  }
+  /** יום אחד בדף השבועי. */
+  function weekCol(w, date, M, N) {
+    var d = dow(date), list = expected(date, w.id), can = date <= td() && date >= U.addDays(td(), -60), p = progress(list, M, date);
+    var left = list.filter(function (e) { return !e.opt && !e.moved && !M[date + '|' + e.ref]; });
+    var col = h('div', { class: 'cl-wkd' + (can ? '' : ' off') + (date === td() ? ' today' : ''), 'data-wkd': date }, h('div', { class: 'cl-wkh' }, [
+      h('span', { class: 'grow', text: (d === 6 ? 'מוצ״ש' : 'יום ' + DAYL[d]) + ' ' + U.shortDate(date) }),
+      p.n ? h('span', { class: 'cl-cnt' + (p.done >= p.n ? ' ok-text' : ''), text: p.done + '/' + p.n }) : null,
+      can && left.length ? h('button', { class: 'link-btn', type: 'button', 'aria-label': 'סימון הכל כבוצע, ' + dayFull(d), text: '✓ הכל', onclick: function () {
+        markMany(date, left, 'done');
+        U.toast(left.length === 1 ? 'סומן פריט אחד ✓' : 'סומנו ' + left.length + ' פריטים ✓', 'ביטול', function () { markMany(date, left, 'undo'); });
+      } }) : null
+    ]));
+    if (isHoly(date)) { col.appendChild(h('p', { class: 'small', text: '🕯️ חג' })); return col; }
+    if (!list.length) col.appendChild(h('p', { class: 'small', text: 'אין ניקיון בתכנית.' }));
+    list.forEach(function (e) {
+      var k = date + '|' + e.ref, done = isDone(M[k]), no = isNo(M[k]), n = N[k];
+      col.appendChild(h('div', { class: 'cl-wkr' }, [
+        h('button', {
+          class: 'cl-wki' + (done ? ' done' : no ? ' notdone' : ''), type: 'button', 'data-wki': k, disabled: !can || !!e.moved, 'aria-label': e.t + ': ' + (done ? 'בוצע' : no ? 'לא בוצע' : 'ריק'),
+          onclick: function () { setMark(date, e, done ? 'notdone' : no ? 'undo' : 'done'); }
+        }, [
+          h('span', { class: 'sq', text: done ? '✓' : no ? '✗' : '' }),
+          h('span', { class: 'grow' }, [
+            (e.extra ? '⭐ ' : '') + e.t,
+            e.s ? h('small', { text: ' ' + e.s }) : null,
+            e.opt ? h('small', { text: ' לפי הצורך' }) : null,
+            e.moved ? h('small', { text: ' הועבר ל' + dayShort(e.moved.to) }) : null,
+            n ? h('small', { class: 'nt', text: '📝 ' + n.text }) : null
+          ])
+        ]),
+        can && !e.moved ? h('button', { class: 'cl-wkn', type: 'button', 'aria-label': 'הערה: ' + e.t, text: '📝', onclick: function () { U.openSheet(noteSheet(date, e)); } }) : null
+      ]));
+    });
+    if (can) col.appendChild(h('button', { class: 'link-btn cl-did', type: 'button', text: '+ דבר נוסף שעשה', onclick: function () { U.openSheet(didSheet(w, date)); } }));
+    return col;
+  }
+  /** סימון של כמה פריטים יחד (באותו תור של הסימונים). */
+  function markMany(date, list, st) {
+    list.forEach(function (e) {
+      C.q = C.q.filter(function (x) { return !(x.date === date && x.ref === e.ref && x.st !== 'note' && !x.inflight); });
+      if ((st === 'undo' ? '' : st) !== baseState(date, e.ref)) C.q.push({ id: U.rid(), date: date, ref: e.ref, w: e.w, st: st, da: '', now: false, at: new Date().toISOString() });
+    });
+    saveQ();
+    rerender();
+    flushQ();
+  }
+  /** דבר נוסף שהעובד כתב בדף: נרשם אצלו ביום הזה, ישר כבוצע. */
+  function didSheet(w, date) {
+    return function (el) {
+      U.sheetHead(el, 'דבר נוסף שעשה');
+      el.appendChild(h('p', { class: 'small', text: w.name + ' · ' + dayLabel(date) }));
+      var t = h('input', { type: 'text', class: 'title-input', maxlength: '120', placeholder: 'למשל: פינוי קרטונים מהמחסן', 'aria-label': 'מה עשה' });
+      el.appendChild(field('מה עשה', t));
+      var note = h('input', { type: 'text', maxlength: '300', placeholder: 'לא חובה', 'aria-label': 'פרטים' });
+      el.appendChild(field('פרטים', note));
+      var go = h('button', { class: 'btn', type: 'button', text: 'הוספה כבוצע' });
+      go.addEventListener('click', function () {
+        if (!t.value.trim()) { U.toast(ERR.no_title); t.focus(); return; }
+        save('extra', { workerId: w.id, date: date, title: t.value.trim(), note: note.value.trim(), places: [], did: true }, false, go);
+      });
+      el.appendChild(h('div', { class: 'actions' }, go));
+      return t;
+    };
+  }
+
+  // ---------------------------------------------------------------- הדף המודפס (A4 לרוחב)
+  function esc(s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  /** הדף של עובד. start = תחילת השבוע (עם תאריכים ומשימות שכבר שובצו), או '' = בלי תאריכים, למילוי ביד. */
+  function paperHtml(w, start) {
+    var days = weekDays(w, start), sh = [], col = {}, ex = {};
+    days.forEach(function (d) {
+      var l = start ? expected(U.addDays(start, d), w.id).filter(function (e) { return !e.moved; }) :
+        sortItems(D().items.filter(function (i) { return i.w === w.id && i.d === d; }).map(function (i) { return { t: i.t, s: i.s, opt: i.opt, o: i.o }; }));
+      ex[d] = l.filter(function (e) { return e.extra; });
+      l.forEach(function (e) {
+        if (e.extra) return;
+        var s = e.s || '';
+        if (sh.indexOf(s) < 0) sh.push(s);
+        (col[d + '|' + s] = col[d + '|' + s] || []).push(e);
+      });
+    });
+    sh.sort(function (a, b) { return (SHIFT_RANK[a] || 0) - (SHIFT_RANK[b] || 0); });
+    var sq = '<span class="sq"></span>', rows = '', mm = 58, perLine = (281 / days.length - 10) / 2; // mm: הערכת הגובה (כותרות, הערות וחתימה = 58 מ״מ)
+    function band(t) { mm += 6.5; return '<tr class="band"><th colspan="' + days.length + '">' + t + '</th></tr>'; }
+    function row(cls, cell) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' + days.map(cell).join('') + '</tr>'; }
+    sh.forEach(function (s) {
+      if (sh.length > 1 || s) rows += band(esc(SHIFT_RANK[s] ? 'משמרת ' + s : s || 'כללי'));
+      var max = Math.max.apply(null, days.map(function (d) { return (col[d + '|' + s] || []).length; }));
+      for (var k = 0; k < max; k++) {
+        var big = 1; // כמה שורות טקסט יש בתא הארוך ביותר
+        rows += row('', function (d) {
+          var e = (col[d + '|' + s] || [])[k];
+          if (e) big = Math.max(big, Math.ceil((e.t.length + (e.opt ? 12 : 0)) / perLine));
+          return '<td>' + (e ? '<div class="i">' + sq + '<span>' + esc(e.t) + (e.opt ? ' <small>(לפי הצורך)</small>' : '') + '</span></div>' : '') + '</td>';
+        });
+        mm += Math.max(9.2, big * 4.5 + 2);
+      }
+    });
+    rows += band('משימות נוספות / דברים נוספים שעשיתי');
+    var exN = Math.max(4, Math.max.apply(null, days.map(function (d) { return ex[d].length; })) + 2);
+    for (var j = 0; j < exN; j++) rows += row('ex', function (d) { return '<td><div class="i">' + sq + '<span>' + (ex[d][j] ? esc(ex[d][j].t) : '') + '</span></div></td>'; });
+    mm += exN * 10.6;
+    return '<div class="paper' + (mm > 190 ? ' tight' : '') + '"><div class="top"><span class="bsd">בס״ד</span><h1>דף ניקיון שבועי – ' + esc(w.name) + '</h1>' +
+      '<span class="wk">' + (start ? 'שבוע <bdi>' + esc(weekText(start)) + '</bdi>' : 'שבוע מתאריך <u></u> עד <u></u>') + '</span></div>' +
+      '<table><thead><tr>' + days.map(function (d) { return '<th>' + (d === 6 ? 'מוצ״ש' : DAYN[d]) + '</th>'; }).join('') + '</tr>' +
+      '<tr class="dt">' + days.map(function (d) {
+        var dt = start ? U.addDays(start, d) : '';
+        return '<td>תאריך: ' + (dt ? '<b>' + esc(U.shortDate(dt)) + '</b>' + (isHoly(dt) ? ' · חג' : '') : '<u></u>') + '</td>';
+      }).join('') + '</tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<div class="notes"><b>הערות (מה חסר, מה לא הספקתי, תקלות):</b><div></div><div></div></div>' +
+      '<div class="foot"><span>סימון: ✓ בוצע &nbsp; ✗ לא בוצע</span><span>חתימה: <u></u></span><span>למשרד: ' + sq + ' הוזן באפליקציה ע״י <u></u></span></div></div>';
+  }
+  var PAPER_CSS = '@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font:13.5px/1.25 Arial,"Segoe UI",sans-serif;direction:rtl}' +
+    '.paper{max-width:281mm;margin:0 auto}.top{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}.top h1{font-size:20px;margin:0;flex:1;text-align:center}.bsd{font-size:11px;width:70mm}.wk{width:70mm;text-align:left;font-size:13px;white-space:nowrap}' +
+    'u{display:inline-block;min-width:18mm;border-bottom:1px solid #000;text-decoration:none;height:1em}' +
+    'table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #444;padding:3px 6px;vertical-align:middle;text-align:right}' +
+    'thead th{background:#d9d9d9;text-align:center;font-size:15px;padding:4px}.dt td{text-align:center;height:8.5mm}.dt u{min-width:24mm}' +
+    'tbody td{height:9.2mm;overflow-wrap:anywhere}.ex td{height:10.6mm}.band th{background:#eee;text-align:center;font-size:13px;padding:3px}' +
+    '.i{display:flex;align-items:center;gap:6px}.sq{flex:none;display:inline-block;width:4.6mm;height:4.6mm;border:1.4px solid #000;border-radius:2px;vertical-align:middle}small{font-size:10.5px}' +
+    '.notes{margin-top:7px}.notes div{border-bottom:1px solid #777;height:8mm}.foot{display:flex;justify-content:space-between;margin-top:10px;font-size:12.5px}.foot u{min-width:30mm}' +
+    '.tight{font-size:11.5px;line-height:1.15}.tight td,.tight th{padding-top:1px;padding-bottom:1px}.tight tbody td{height:6.8mm}.tight .ex td{height:8mm}.tight .dt td{height:7mm}.tight .band th{padding:1px;font-size:11.5px}.tight .sq{width:4mm;height:4mm}.tight .notes div{height:6.5mm}.tight .notes,.tight .foot{margin-top:5px}' +
+    'tr{break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';
+  function paperDoc(w, start, btn) {
+    return '<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>דף ניקיון שבועי – ' + esc(w.name) + '</title><style>' + PAPER_CSS +
+      (btn ? '.pb{display:block;margin:12px auto;padding:10px 24px;font:700 17px Arial;border:0;border-radius:10px;background:#1f4e79;color:#fff}.paper{padding:8px}@media print{.pb{display:none}.paper{padding:0}}' : '') + '</style></head><body>' +
+      (btn ? '<button class="pb" onclick="window.print()">🖨️ הדפסה</button>' : '') + paperHtml(w, start) + '</body></html>';
+  }
+  function paperSheet(wid, start) {
+    return function (el) {
+      var w = worker(wid), dated = true;
+      U.sheetHead(el, '🖨️ דף שבועי – ' + w.name);
+      el.appendChild(field('תאריכים בדף', chipsField([['1', 'שבוע ' + weekText(start)], ['0', 'בלי תאריכים, למילוי ביד']], '1', function (v) { dated = v === '1'; })));
+      el.appendChild(h('p', { class: 'small', text: 'הדף נבנה לפי התכנית של עכשיו. עם תאריכים: מופיעות בו גם משימות נוספות שכבר שובצו לשבוע הזה.' }));
+      el.appendChild(h('div', { class: 'actions' }, [
+        h('button', { class: 'btn', type: 'button', text: '🖨️ הדפסה', onclick: function () { // במסגרת נסתרת: מודפס רק הדף, לרוחב
+          var old = U.$('clPaper');
+          if (old) old.remove();
+          var f = h('iframe', { id: 'clPaper', title: 'דף להדפסה', 'aria-hidden': 'true', style: 'position:fixed;width:0;height:0;border:0;inset-inline-end:0;bottom:0' });
+          f.addEventListener('load', function () { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { U.toast('ההדפסה לא נפתחה. נסו "פתיחה כדף נפרד".'); } });
+          f.srcdoc = paperDoc(w, dated ? start : '', false);
+          document.body.appendChild(f);
+        } }),
+        h('button', { class: 'btn secondary', type: 'button', text: 'פתיחה כדף נפרד', onclick: function () { // בטלפון: משם מדפיסים או שומרים כ-PDF
+          var url = URL.createObjectURL(new Blob([paperDoc(w, dated ? start : '', true)], { type: 'text/html;charset=utf-8' }));
+          if (!window.open(url, '_blank')) U.toast('הדפדפן חסם את הפתיחה. נסו את כפתור "הדפסה".');
+          setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+        } })
+      ]));
+      return null;
+    };
+  }
 
   // ---------------------------------------------------------------- מפה
   /** כמה ימים בשבוע כל מקום משובץ בתכנית (בלי "לפי הצורך"), ומי מנקה. */
@@ -1005,7 +1346,7 @@
       if (!r.ok) { 
         if (r.error === 'auth') { U.lostLogin(); return; }
         U.toast(errText(r));
-        if (r.error === 'changed') { U.closeSheet(); load(true); } // מישהו ערך את אותו תא: מציגים את המצב החדש
+        if (r.error === 'changed' || r.error === 'task_taken') { U.closeSheet(); load(true); } // מישהו ערך את אותו תא: מציגים את המצב החדש
         return;
       }
       setData(r);
@@ -1476,12 +1817,13 @@
 
   var CSS = [
     'body.scoped #tabs, body.scoped #fab, body.scoped #searchWrap { display: none !important; }',
-    '.cl-sub { display: flex; gap: 6px; margin: 12px 0 4px; }',
-    '.cl-sub .opt { flex: 1 1 0; padding: 7px 4px; font-weight: 700; }',
+    '.cl-sub { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }',
+    '.cl-sub .opt { flex: 1 1 21%; padding: 7px 4px; font-weight: 700; white-space: nowrap; }',
+    '@media (min-width: 701px) { .cl-sub .opt { flex: 1 1 0; } }',
     '.cl-modes { margin: 10px 0 2px; }',
     '.cl-nav { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; background: var(--card); border-radius: 14px; box-shadow: var(--shadow); padding: 2px 4px; }',
     '.cl-nav .grow { flex: 1; text-align: center; }',
-    '.cl-nav-d { font-weight: 800; }',
+    '.cl-nav-d { font-weight: 700; }',
     '.cl-nav .link-btn { padding: 2px 6px; font-size: 14px; }',
     '.cl-arrow { font-size: 30px; color: var(--brand); }',
     '.cl-top-acts { margin-top: 8px; }',
@@ -1605,7 +1947,26 @@
     '.cl-info p { font-size: 15px; }',
     '.cl-none { margin: 8px 4px; }',
     // הטבלה: רחבה יותר משאר המסכים, כותרת הימים ושם המקום נשארים במקום בזמן גלילה
-    'main:has(.cl-grid) { max-width: 1380px; }',
+    'main:has(.cl-grid), main:has(.cl-wk) { max-width: 1380px; }',
+    // רשימת המשימות המיוחדות
+    '.cl-task.sel { outline: 2px solid var(--brand); background: var(--brand-soft); } .cl-task .ring { border-radius: 9px; } .cl-task.sel .ring { background: var(--brand); border-color: var(--brand); color: var(--brand-text); }',
+    '.cl-tbar2 { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 3; display: flex; gap: 8px; margin: 12px 0; padding: 8px; background: var(--card); border-radius: 14px; box-shadow: 0 2px 14px rgba(0,0,0,.22); }',
+    '.cl-tbar2 .btn { flex: 1; } .cl-tbar2 .btn.secondary { flex: none; }',
+    '.cl-given { background: var(--card); box-shadow: var(--shadow); } .cl-given.late { border-inline-start: 4px solid var(--bad); } .cl-given .cl-mv-acts { flex-wrap: wrap; } .cl-given .btn { flex: 1 1 auto; }',
+    '.cl-done { margin: 16px 4px; } .cl-done summary { cursor: pointer; font-weight: 700; color: var(--ok); padding: 6px 0; } .cl-done p { margin: 4px 0; font-size: 15px; }',
+    '.cl-newtasks { min-height: 150px; }',
+    // הדף השבועי: במחשב עמודה לכל יום, כמו בדף; בטלפון יום מתחת ליום
+    '.cl-wk { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8px; margin: 10px 0; align-items: start; }',
+    '@media (max-width: 900px) { .cl-wk { grid-template-columns: minmax(0, 1fr); } }',
+    '.cl-wkd { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 4px 8px 6px; } .cl-wkd.today { outline: 2px solid var(--brand); } .cl-wkd.off { opacity: .6; }',
+    '.cl-wkh { display: flex; align-items: center; gap: 6px; min-height: 42px; font-weight: 700; border-bottom: 1px solid var(--line); } .cl-wkh .grow { flex: 1; } .cl-wkh .cl-cnt { font-size: 14px; } .cl-wkh .link-btn { white-space: nowrap; }',
+    '.cl-wkr { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }',
+    '.cl-wki { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 2px; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; line-height: 1.25; text-align: start; cursor: pointer; overflow-wrap: anywhere; }',
+    '.cl-wki:disabled { cursor: default; } .cl-wki .grow { flex: 1; min-width: 0; } .cl-wki small { color: var(--muted); font-size: 12.5px; } .cl-wki small.nt { display: block; color: var(--brand); }',
+    '.cl-wki .sq { flex: none; width: 27px; height: 27px; border: 2px solid var(--muted); border-radius: 7px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 17px; }',
+    '.cl-wki.done .sq { background: var(--ok); border-color: var(--ok); } .cl-wki.notdone .sq { background: var(--bad); border-color: var(--bad); }',
+    '.cl-wkn { flex: none; width: 34px; border: 0; background: none; cursor: pointer; opacity: .55; font-size: 15px; padding: 0; }',
+    '.cl-did { padding: 8px 0 4px; }',
     '.cl-warn { color: var(--warn); }',
     '.cl-tbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; align-items: center; }',
     '.cl-tbar select { width: auto; flex: 1 1 130px; max-width: 230px; padding: 7px 10px; font-size: 15px; background: var(--card); }',
@@ -1642,6 +2003,6 @@
 
   window.CLEAN = {
     setup: setup, view: view, renderScoped: renderScoped, tick: tick, load: load, badge: badge, settingsSheet: settingsSheet, clear: clear,
-    _C: C, _expected: expected, _marks: marks
+    _C: C, _expected: expected, _marks: marks, _paper: function (wid, start) { return paperDoc(worker(wid), start || '', false); }
   };
 })();
