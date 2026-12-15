@@ -727,7 +727,7 @@
     var start = C.wk, M = marks(), N = notes();
     var sel = workerSelect(w.id, function (x) { return ws.indexOf(x) >= 0; });
     sel.addEventListener('change', function () { U.sset('clWkW', sel.value); rerender(); });
-    el.appendChild(h('div', { class: 'cl-tbar' }, [sel, h('button', { class: 'btn secondary small-btn', type: 'button', text: '🖨️ הדפסת הדף', onclick: function () { U.openSheet(paperSheet(w.id, start)); } })]));
+    el.appendChild(h('div', { class: 'cl-tbar' }, [sel, h('button', { class: 'btn small-btn', type: 'button', text: '📄 הדף להדפסה', onclick: function () { U.openSheet(paperSheet(w.id, start)); } })]));
     el.appendChild(h('div', { class: 'cl-nav' }, [
       h('button', { class: 'icon-btn cl-arrow', type: 'button', 'aria-label': 'שבוע קודם', text: '›', disabled: start <= U.addDays(cur, -49), onclick: function () { C.wk = U.addDays(start, -7); rerender(); } }),
       h('div', { class: 'grow' }, [
@@ -845,7 +845,7 @@
     for (var j = 0; j < exN; j++) rows += row('ex', function (d) { return '<td><div class="i">' + sq + '<span>' + (ex[d][j] ? esc(ex[d][j].t) : '') + '</span></div></td>'; });
     mm += exN * 10.6;
     return '<div class="paper' + (mm > 190 ? ' tight' : '') + '"><div class="top"><span class="bsd">בס״ד</span><h1>דף ניקיון שבועי – ' + esc(w.name) + '</h1>' +
-      '<span class="wk">' + (start ? 'שבוע <bdi>' + esc(weekText(start)) + '</bdi>' : 'שבוע מתאריך <u></u> עד <u></u>') + '</span></div>' +
+      '<span class="wk">' + (start ? 'שבוע ' + esc(weekText(start)) : 'שבוע מתאריך <u></u> עד <u></u>') + '</span></div>' +
       '<table><thead><tr>' + days.map(function (d) { return '<th>' + (d === 6 ? 'מוצ״ש' : DAYN[d]) + '</th>'; }).join('') + '</tr>' +
       '<tr class="dt">' + days.map(function (d) {
         var dt = start ? U.addDays(start, d) : '';
@@ -854,7 +854,7 @@
       '<div class="notes"><b>הערות (מה חסר, מה לא הספקתי, תקלות):</b><div></div><div></div></div>' +
       '<div class="foot"><span>סימון: ✓ בוצע &nbsp; ✗ לא בוצע</span><span>חתימה: <u></u></span><span>למשרד: ' + sq + ' הוזן באפליקציה ע״י <u></u></span></div></div>';
   }
-  var PAPER_CSS = '@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;font:13.5px/1.25 Arial,"Segoe UI",sans-serif;direction:rtl}' +
+  var PAPER_CSS = '@page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{margin:0;background:#fff;color:#000;-webkit-text-size-adjust:none;text-size-adjust:none;font:13.5px/1.25 Arial,"Segoe UI",sans-serif;direction:rtl}' +
     '.paper{max-width:281mm;margin:0 auto}.top{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}.top h1{font-size:20px;margin:0;flex:1;text-align:center}.bsd{font-size:11px;width:70mm}.wk{width:70mm;text-align:left;font-size:13px;white-space:nowrap}' +
     'u{display:inline-block;min-width:18mm;border-bottom:1px solid #000;text-decoration:none;height:1em}' +
     'table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #444;padding:3px 6px;vertical-align:middle;text-align:right}' +
@@ -869,27 +869,96 @@
       (btn ? '.pb{display:block;margin:12px auto;padding:10px 24px;font:700 17px Arial;border:0;border-radius:10px;background:#1f4e79;color:#fff}.paper{padding:8px}@media print{.pb{display:none}.paper{padding:0}}' : '') + '</style></head><body>' +
       (btn ? '<button class="pb" onclick="window.print()">🖨️ הדפסה</button>' : '') + paperHtml(w, start) + '</body></html>';
   }
+  /** הדף כקובץ PDF (Blob): הדפדפן מצייר את אותו דף כתמונה חדה, והיא נעטפת ב-PDF של עמוד A4 לרוחב אחד. בלי ספרייה חיצונית. */
+  function paperPdf(w, start) {
+    var MM = 96 / 25.4, PW = 297 * MM, PH = 210 * MM, M = 8 * MM, K = 2.2; // K: בערך 210 נקודות לאינץ׳
+    return new Promise(function (ok, fail) {
+      var f = h('iframe', { title: 'הכנת הדף', 'aria-hidden': 'true', style: 'position:fixed;top:0;left:-5000px;width:281mm;height:194mm;border:0;visibility:hidden' });
+      f.addEventListener('load', function () {
+        try {
+          var doc = f.contentDocument, body = doc.body, tall = doc.querySelector('.paper').getBoundingClientRect().height;
+          var z = Math.min(1, (PH - 2 * M) / tall); // אם בכל זאת ארוך מעמוד: מקטינים שייכנס
+          body.insertBefore(doc.querySelector('style').cloneNode(true), body.firstChild);
+          body.setAttribute('dir', 'rtl');
+          var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + PW * K + '" height="' + PH * K + '" viewBox="0 0 ' + PW + ' ' + PH + '"><g transform="translate(' + (M + (1 - z) * (PW - 2 * M) / 2) + ' ' + M + ') scale(' + z + ')">' +
+            '<foreignObject x="0" y="0" width="' + (PW - 2 * M) + '" height="' + (tall + 4) + '">' + new XMLSerializer().serializeToString(body) + '</foreignObject></g></svg>';
+          f.remove();
+          var img = new Image();
+          img.onerror = function () { fail(new Error('image')); };
+          img.onload = function () {
+            try {
+              var c = document.createElement('canvas'), g = c.getContext('2d');
+              c.width = Math.round(PW * K); c.height = Math.round(PH * K);
+              g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+              g.drawImage(img, 0, 0, c.width, c.height);
+              ok(pdfOf(atob(c.toDataURL('image/jpeg', 0.92).split(',')[1]), c.width, c.height));
+            } catch (e) { fail(e); }
+          };
+          img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        } catch (e) { f.remove(); fail(e); }
+      });
+      f.srcdoc = paperDoc(w, start, false);
+      document.body.appendChild(f);
+    });
+  }
+  /** קובץ PDF של עמוד אחד עם תמונה אחת (jpg = הבתים של התמונה כמחרוזת). */
+  function pdfOf(jpg, iw, ih) {
+    var page = 'q 841.89 0 0 595.28 0 0 cm /I Do Q';
+    var objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 841.89 595.28]/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R>>',
+      '<</Length ' + page.length + '>>stream\n' + page + '\nendstream',
+      '<</Type/XObject/Subtype/Image/Width ' + iw + '/Height ' + ih + '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + jpg.length + '>>stream\n' + jpg + '\nendstream'];
+    var s = '%PDF-1.4\n', at = [];
+    objs.forEach(function (o, i) { at.push(s.length); s += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; });
+    var x = s.length;
+    s += 'xref\n0 ' + (objs.length + 1) + '\n0000000000 65535 f \n' + at.map(function (n) { return ('000000000' + n).slice(-10) + ' 00000 n \n'; }).join('') +
+      'trailer\n<</Size ' + (objs.length + 1) + '/Root 1 0 R>>\nstartxref\n' + x + '\n%%EOF';
+    var b = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+    return new Blob([b], { type: 'application/pdf' });
+  }
+  /** חלון הדף: לאיזה שבוע, ואז הורדה כקובץ או הדפסה. */
   function paperSheet(wid, start) {
+    var cur = weekStart(td()), next = U.addDays(cur, 7);
+    var st = { wk: start === cur && dow(td()) >= 5 ? next : start }; // בסוף השבוע מציעים כבר את הדף של השבוע הבא
     return function (el) {
-      var w = worker(wid), dated = true;
-      U.sheetHead(el, '🖨️ דף שבועי – ' + w.name);
-      el.appendChild(field('תאריכים בדף', chipsField([['1', 'שבוע ' + weekText(start)], ['0', 'בלי תאריכים, למילוי ביד']], '1', function (v) { dated = v === '1'; })));
-      el.appendChild(h('p', { class: 'small', text: 'הדף נבנה לפי התכנית של עכשיו. עם תאריכים: מופיעות בו גם משימות נוספות שכבר שובצו לשבוע הזה.' }));
+      var w = worker(wid);
+      U.sheetHead(el, '📄 הדף להדפסה – ' + w.name);
+      var opts = [[cur, 'השבוע ' + weekText(cur)], [next, 'השבוע הבא ' + weekText(next)]];
+      if (start !== cur && start !== next) opts.unshift([start, 'שבוע ' + weekText(start)]);
+      opts.push(['', 'בלי תאריכים, למילוי ביד']);
+      el.appendChild(field('לאיזה שבוע', chipsField(opts, st.wk, function (v) { st.wk = v; })));
+      el.appendChild(h('p', { class: 'small', text: 'הדף נבנה לפי התכנית של עכשיו, עם המשימות הנוספות שכבר שובצו לשבוע שנבחר.' }));
+      var alt = h('div', { class: 'actions hidden' }, h('button', { class: 'btn secondary', type: 'button', text: 'פתיחה כדף נפרד', onclick: function () { // אם הדפדפן לא יודע להכין קובץ
+        var url = URL.createObjectURL(new Blob([paperDoc(w, st.wk, true)], { type: 'text/html;charset=utf-8' }));
+        if (!window.open(url, '_blank')) U.toast('הדפדפן חסם את הפתיחה. נסו את כפתור "הדפסה".');
+        setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+      } }));
       el.appendChild(h('div', { class: 'actions' }, [
-        h('button', { class: 'btn', type: 'button', text: '🖨️ הדפסה', onclick: function () { // במסגרת נסתרת: מודפס רק הדף, לרוחב
+        h('button', { class: 'btn', type: 'button', text: '⬇️ הורדת הדף (PDF)', onclick: function (ev) {
+          var b = ev.currentTarget, wk = st.wk;
+          U.busy(b, true, 'מכין את הדף…');
+          paperPdf(w, wk).then(function (blob) {
+            var url = URL.createObjectURL(blob), p = wk.split('-');
+            var a = h('a', { href: url, download: 'דף ניקיון - ' + w.name.replace(/[\\/:*?"<>|]/g, '') + (wk ? ' - ' + p[2] + '-' + p[1] + '-' + p[0] : '') + '.pdf' });
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+            U.busy(b, false);
+            U.toast('הדף ירד ✓ הוא בתיקיית ההורדות');
+          }, function () { U.busy(b, false); alt.classList.remove('hidden'); U.toast('הדפדפן הזה לא הצליח להכין קובץ. נסו "פתיחה כדף נפרד".'); });
+        } }),
+        h('button', { class: 'btn secondary', type: 'button', text: '🖨️ הדפסה', onclick: function () { // במסגרת נסתרת: מודפס רק הדף, לרוחב
           var old = U.$('clPaper');
           if (old) old.remove();
           var f = h('iframe', { id: 'clPaper', title: 'דף להדפסה', 'aria-hidden': 'true', style: 'position:fixed;width:0;height:0;border:0;inset-inline-end:0;bottom:0' });
-          f.addEventListener('load', function () { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { U.toast('ההדפסה לא נפתחה. נסו "פתיחה כדף נפרד".'); } });
-          f.srcdoc = paperDoc(w, dated ? start : '', false);
+          f.addEventListener('load', function () { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { alt.classList.remove('hidden'); U.toast('ההדפסה לא נפתחה. נסו "פתיחה כדף נפרד".'); } });
+          f.srcdoc = paperDoc(w, st.wk, false);
           document.body.appendChild(f);
-        } }),
-        h('button', { class: 'btn secondary', type: 'button', text: 'פתיחה כדף נפרד', onclick: function () { // בטלפון: משם מדפיסים או שומרים כ-PDF
-          var url = URL.createObjectURL(new Blob([paperDoc(w, dated ? start : '', true)], { type: 'text/html;charset=utf-8' }));
-          if (!window.open(url, '_blank')) U.toast('הדפדפן חסם את הפתיחה. נסו את כפתור "הדפסה".');
-          setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
         } })
       ]));
+      el.appendChild(alt);
       return null;
     };
   }
@@ -2003,6 +2072,6 @@
 
   window.CLEAN = {
     setup: setup, view: view, renderScoped: renderScoped, tick: tick, load: load, badge: badge, settingsSheet: settingsSheet, clear: clear,
-    _C: C, _expected: expected, _marks: marks, _paper: function (wid, start) { return paperDoc(worker(wid), start || '', false); }
+    _C: C, _expected: expected, _marks: marks, _paper: function (wid, start) { return paperDoc(worker(wid), start || '', false); }, _pdf: function (wid, start) { return paperPdf(worker(wid), start || ''); }
   };
 })();
