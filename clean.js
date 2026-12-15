@@ -1,6 +1,6 @@
 /* מעקב ניקיון – המסך (קובץ נפרד מהמשימות). נטען לפני app.js; app.js מפעיל אותו עם הכלים שלו (CLEAN.setup).
  * שלושה מצבים:
- *  - אחראי ניקיון (מנהל / מי שהמנהל הוסיף): לשונית "🧹 ניקיון" באפליקציית המשימות – היום, מפה, תכנית, עובדים.
+ *  - אחראי ניקיון (מנהל / מי שהמנהל הוסיף): לשונית "🧹 ניקיון" באפליקציית המשימות – היום, מפה, טבלה, תכנית, עובדים.
  *  - עובד ניקיון עם אפליקציה (scope=clean): רק הרשימה שלו, עם כפתור גדול "בוצע".
  *  - עמדה (scope=kiosk, טלפון המשרד): בוחרים עובד ומסמנים בשבילו.
  * כל טקסט בעברית, מימין לשמאל. */
@@ -11,7 +11,8 @@
   var C = {
     data: null, loading: false, loadP: null, lastLoad: 0, err: '',
     q: [], sending: false, net: 'ok',
-    sub: 'today', date: '', mapMode: 'day', planW: '', wDate: '', kioskW: '', kioskT: 0, ix: null
+    sub: 'today', date: '', mapMode: 'day', planW: '', wDate: '', kioskW: '', kioskT: 0, ix: null,
+    tb: { b: '', w: '', miss: false, x: 0, y: 0 } // הטבלה: סינון (בניין, עובד, רק מה שחסר) ומיקום הגלילה
   };
   var DAYN = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'מוצאי שבת'];
   var DAYL = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'מוצ״ש'];
@@ -24,6 +25,7 @@
     forbidden: 'אין לכם הרשאה לפעולה הזו.', not_found: 'הפריט לא נמצא (אולי נמחק). רעננו את המסך.',
     already_done: 'הפריט כבר סומן כבוצע ביום הזה.', already_moved: 'כבר יש בקשה להעביר את הפריט הזה.', moved: 'הפריט הועבר ליום אחר.',
     to_passed: 'היום שאליו ביקשו להעביר כבר עבר. אפשר להעביר בעצמכם ליום אחר.', not_pending: 'הבקשה כבר טופלה. רעננו את המסך.',
+    changed: 'התא השתנה בינתיים (מישהו אחר ערך אותו). הטבלה עודכנה – בדקו ונסו שוב.',
     bad_time: 'השעה לא תקינה (אי אפשר לבחור שעה שעוד לא הגיעה).'
   };
   var KIND = { '': '🧹 ניקיון', order: '🧺 סדר' };
@@ -58,6 +60,7 @@
       if (ix.buildings.indexOf(p.b) < 0) ix.buildings.push(p.b);
     });
     d.workers.forEach(function (w) { ix.worker[w.id] = w; });
+    (d.old || []).forEach(function (i) { ix.ref[i.id] = i; }); // פריטים שנסגרו: בשביל הסימונים של ימים שעברו
     d.items.forEach(function (i) { ix.ref[i.id] = i; });
     d.extras.forEach(function (x) { ix.ref[x.id] = x; });
     C.ix = ix;
@@ -78,7 +81,7 @@
   }
   function setData(r) {
     var d = {};
-    ['ver', 'today', 'from', 'mode', 'places', 'workers', 'items', 'extras', 'marks', 'notes', 'moves', 'holy', 'me', 'admins', 'isManager', 'names', 'users', 'kiosk'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
+    ['ver', 'today', 'from', 'mode', 'places', 'workers', 'items', 'old', 'extras', 'marks', 'notes', 'moves', 'holy', 'me', 'admins', 'isManager', 'names', 'users', 'kiosk'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
     C.data = d;
     U.sset('clData', d);
     index();
@@ -127,8 +130,8 @@
   function expected(date, wid) {
     if (isHoly(date)) return [];
     var g = dow(date), out = [], MV = movesMap();
-    D().items.forEach(function (i) {
-      if (i.w !== wid || i.d !== g) return;
+    D().items.concat(D().old || []).forEach(function (i) {
+      if (i.w !== wid || i.d !== g || (i.fr && date < i.fr) || (i.to && date >= i.to)) return; // fr–to: התקופה שבה הפריט בתוקף
       var m = MV[i.id + '|' + date], e = { ref: i.id, t: i.t, s: i.s, p: i.p, opt: i.opt, o: i.o, w: wid };
       if (m && m.st === 'approved') e.moved = m; else if (m) e.move = m;
       out.push(e);
@@ -448,12 +451,13 @@
     }
     if (Date.now() - C.lastLoad > 60000 && !C.loading) load();
     qBar(el);
-    var subs = [['today', 'היום'], ['map', 'מפה'], ['plan', 'תכנית'], ['workers', 'עובדים']];
+    var subs = [['today', 'היום'], ['map', 'מפה'], ['table', 'טבלה'], ['plan', 'תכנית'], ['workers', 'עובדים']];
     el.appendChild(h('div', { class: 'cl-sub' }, subs.map(function (s) {
       return h('button', { class: 'opt' + (C.sub === s[0] ? ' on' : ''), type: 'button', 'data-sub': s[0], onclick: function () { C.sub = s[0]; U.sset('clSub', C.sub); rerender(); } }, s[1]);
     })));
     if (!C.date) C.date = td();
     if (C.sub === 'map') viewMap(el);
+    else if (C.sub === 'table') viewTable(el);
     else if (C.sub === 'plan') viewPlan(el);
     else if (C.sub === 'workers') viewWorkers(el);
     else viewToday(el);
@@ -675,6 +679,226 @@
     return h('div', { class: 'cl-legend' }, list.map(function (x) { return h('span', {}, [h('span', { class: 'cl-dot ' + x[0] }), x[1]]); }));
   }
 
+  // ---------------------------------------------------------------- טבלה: כל המקומות × ימי השבוע (התכנית הקבועה)
+  /** מה יש בכל תא (מקום|יום), והמשימות בלי מקום. עובדי סדר לא נכללים, וגם לא בניין שיש בו רק סדר. */
+  function tableData() {
+    var T = { cell: {}, gen: [] }, B = {};
+    D().items.forEach(function (i) {
+      var w = worker(i.w);
+      if (!w) return;
+      var ps = i.p.map(place).filter(function (p) { return p; }), ord = w.kind === 'order';
+      ps.forEach(function (p) { (B[p.b] = B[p.b] || {})[ord ? 'ord' : 'cl'] = 1; });
+      if (ord || !w.active) return;
+      if (!ps.length) T.gen.push(i);
+      ps.forEach(function (p) { var k = p.id + '|' + i.d; (T.cell[k] = T.cell[k] || []).push(i); });
+    });
+    Object.keys(T.cell).forEach(function (k) { sortItems(T.cell[k]); });
+    T.skip = function (b) { return !!B[b] && !!B[b].ord && !B[b].cl; };
+    return T;
+  }
+  var HUES = [205, 145, 275, 48, 320, 180, 95, 240];
+  function isCleaner(w) { return w.kind !== 'order'; }
+  /** צבע קבוע לכל עובד, כדי לראות בטבלה במבט אחד מי איפה. */
+  function hueOf(w) {
+    var ws = D().workers.filter(isCleaner).sort(function (a, b) { return a.o - b.o; });
+    return HUES[Math.max(0, ws.indexOf(w)) % HUES.length];
+  }
+  function dayFull(d) { return d === 6 ? 'מוצאי שבת' : 'יום ' + DAYN[d]; }
+  function chipOf(i, tag, attrs) {
+    var w = worker(i.w), sub = [i.s, i.opt ? 'לפי הצורך' : ''].filter(function (x) { return x; }).join(' · ');
+    return h(tag || 'span', Object.assign({ class: 'cl-tw' + (i.opt ? ' opt' : '') + (C.tb.w && C.tb.w !== i.w ? ' dim' : ''), style: '--h:' + hueOf(w), title: i.t }, attrs || {}),
+      [h('b', { text: w.name }), sub ? h('small', { text: sub }) : null]);
+  }
+  function gridWrap(table) {
+    var wrap = h('div', { class: 'cl-grid-w' }, table);
+    wrap.addEventListener('scroll', function () { C.tb.x = wrap.scrollLeft; C.tb.y = wrap.scrollTop; });
+    return wrap;
+  }
+  function gridHead(first, second) {
+    return [h('colgroup', {}, [h('col', { class: 'p' }), second ? h('col', { class: 'r' }) : null].concat(DAYL.map(function () { return h('col'); }))),
+      h('thead', {}, h('tr', {}, [h('th', { scope: 'col', text: first }), second ? h('th', { scope: 'col', text: second }) : null].concat(DAYL.map(function (l, d) { return h('th', { scope: 'col', 'aria-label': dayFull(d), text: l }); }))))];
+  }
+  function reqSelect(p) {
+    var s = h('select', { class: 'cl-req', 'data-req': p.id, 'aria-label': 'כמה פעמים בשבוע צריך לנקות: ' + p.n });
+    for (var n = 0; n <= Math.max(7, p.req); n++) s.appendChild(h('option', { value: String(n), text: n ? String(n) : '–' }));
+    s.value = String(p.req);
+    s.addEventListener('change', function () {
+      s.disabled = true;
+      U.api('cleanSave', { kind: 'req', obj: { id: p.id, req: Number(s.value) } }).then(function (r) {
+        s.disabled = false;
+        if (!r.ok) { s.value = String(p.req); if (r.error === 'auth') U.lostLogin(); else U.toast(errText(r)); return; }
+        setData(r);
+        U.toast('נשמר ✓');
+        rerender();
+      });
+    });
+    return s;
+  }
+  function viewTable(el) {
+    var T = tableData(), F = C.tb, groups = grouped().filter(function (g) { return !T.skip(g.b); });
+    if (F.b && !groups.some(function (g) { return g.b === F.b; })) F.b = '';
+    if (F.w && !(worker(F.w) && worker(F.w).active)) F.w = '';
+    el.appendChild(h('p', { class: 'small cl-hint', text: 'התכנית הקבועה: מי מנקה כל מקום בכל יום. לוחצים על תא כדי לשנות, ועל שם של מקום כדי לערוך אותו. כל שינוי חל על כל השבועות מכאן והלאה, ומופיע מיד אצל העובדים.' }));
+
+    // סינון
+    var bs = h('select', { 'aria-label': 'סינון לפי בניין', 'data-f': 'b' }, [h('option', { value: '', text: 'כל הבניינים' })].concat(groups.map(function (g) { return h('option', { value: g.b, text: g.b }); })));
+    bs.value = F.b;
+    bs.addEventListener('change', function () { F.b = bs.value; F.y = 0; rerender(); });
+    var ws = workerSelect('', isCleaner);
+    ws.insertBefore(h('option', { value: '', text: 'כל העובדים' }), ws.firstChild);
+    ws.setAttribute('aria-label', 'סינון לפי עובד'); ws.setAttribute('data-f', 'w');
+    ws.value = F.w;
+    ws.addEventListener('change', function () { F.w = ws.value; F.y = 0; rerender(); });
+    el.appendChild(h('div', { class: 'cl-tbar' }, [bs, ws,
+      h('button', { class: 'opt' + (F.miss ? ' on' : ''), type: 'button', 'data-f': 'miss', 'aria-pressed': F.miss ? 'true' : 'false', onclick: function () { F.miss = !F.miss; F.y = 0; rerender(); } }, 'רק מה שחסר'),
+      h('button', { class: 'btn secondary small-btn', type: 'button', text: '+ מקום חדש', onclick: function () { U.openSheet(placeSheet(null)); } })]));
+
+    // הטבלה
+    var tot = { n: 0, bad: 0, warn: 0 }, body = h('tbody'), shown = 0;
+    groups.forEach(function (g) {
+      g.floors.forEach(function (fl) {
+        var rows = [];
+        fl.list.forEach(function (p) {
+          var days = {}, has = false;
+          DAYL.forEach(function (l, d) { (T.cell[p.id + '|' + d] || []).forEach(function (i) { if (!i.opt) days[d] = 1; if (i.w === F.w) has = true; }); });
+          var n = Object.keys(days).length, st = covState(p, { days: days });
+          tot.n++;
+          if (st.cls === 'bad') tot.bad++;
+          if (st.cls === 'warn') tot.warn++;
+          if ((F.b && g.b !== F.b) || (F.w && !has) || (F.miss && st.cls !== 'bad' && st.cls !== 'warn')) return;
+          rows.push(h('tr', { 'data-row': p.id, class: 'st-' + st.cls }, [
+            h('th', { scope: 'row', class: 'pl' }, h('button', { class: 'cl-tp', type: 'button', 'data-place': p.id, title: st.text, onclick: function () { U.openSheet(placeSheet(p.id)); } }, [
+              h('span', { class: 'cl-dot ' + st.cls }), h('span', { class: 'grow' }, [h('span', { class: 'pn', text: p.n }), p.mine ? null : h('span', { class: 'ps', text: p.note || 'לא באחריותנו' })])])),
+            h('td', { class: 'rq' }, p.mine ? [reqSelect(p), h('span', { class: 'ps ' + st.cls, text: n ? 'משובץ ' + n : 'לא משובץ' })] : null)
+          ].concat(DAYL.map(function (l, d) {
+            var list = T.cell[p.id + '|' + d] || [];
+            return h('td', {}, h('button', { class: 'cl-cell' + (list.length ? '' : ' none'), type: 'button', 'data-cell': p.id + '|' + d,
+              'aria-label': p.n + ', ' + dayFull(d) + ': ' + (list.length ? list.map(function (i) { return worker(i.w).name + (i.s ? ' ' + i.s : ''); }).join(', ') : 'אין ניקיון'),
+              onclick: function () { U.openSheet(cellSheet(p.id, d)); } }, list.length ? list.map(function (i) { return chipOf(i); }) : '+'));
+          }))));
+        });
+        if (!rows.length) return;
+        shown += rows.length;
+        body.appendChild(h('tr', { class: 'cl-tg' }, h('th', { colspan: '9', scope: 'colgroup' }, h('span', {}, ['🏢 ', h('b', { text: g.b }), fl.f ? ' · ' + fl.f : '']))));
+        rows.forEach(function (r) { body.appendChild(r); });
+      });
+    });
+    el.appendChild(h('div', { class: 'team-sum cl-sum' }, [tot.n + ' מקומות' + (tot.bad || tot.warn ? '' : ' · ✓ כולם משובצים כנדרש'),
+      tot.bad ? h('span', { class: 'bad-text', text: ' · 🔴 ' + (tot.bad === 1 ? 'אחד לא משובץ' : tot.bad + ' לא משובצים') }) : null,
+      tot.warn ? h('span', { class: 'cl-warn', text: ' · 🟠 ' + (tot.warn === 1 ? 'אחד' : tot.warn) + ' פחות מהנדרש' }) : null]));
+    if (shown) {
+      var wrap = gridWrap(h('table', { class: 'cl-grid cl-main-grid' }, gridHead('מקום', 'בשבוע').concat([body]))), x = F.x, y = F.y;
+      el.appendChild(wrap);
+      wrap.scrollLeft = x; wrap.scrollTop = y; // אחרי שמירה חוזרים לאותו מקום בטבלה
+    } else el.appendChild(h('div', { class: 'empty' }, F.miss && !F.b && !F.w ? '✓ אין מקומות שחסר בהם ניקיון.' : 'אין מקומות שמתאימים לסינון.'));
+
+    // משימות בלי מקום במפה (למשל חלוקת נייר וסבון)
+    if (F.b || F.miss) return;
+    var names = [], by = {};
+    T.gen.forEach(function (i) {
+      if (F.w && i.w !== F.w) return;
+      if (!by[i.t]) { by[i.t] = {}; names.push(i.t); }
+      (by[i.t][i.d] = by[i.t][i.d] || []).push(i);
+    });
+    el.appendChild(h('div', { class: 'sec' }, [h('span', { text: 'משימות כלליות (בלי מקום)' }),
+      h('button', { class: 'link-btn', type: 'button', text: '+ משימה כללית', onclick: function () { U.openSheet(itemSheet(null, { w: F.w || workersSorted().filter(isCleaner).map(function (w) { return w.id; })[0], d: 0 })); } })]));
+    if (!names.length) { el.appendChild(h('p', { class: 'small cl-noday', text: 'אין.' })); return; }
+    el.appendChild(h('div', { class: 'cl-grid-w' }, h('table', { class: 'cl-grid cl-gen' }, gridHead('מה עושים', '').concat([h('tbody', {}, names.map(function (t) {
+      var any = by[t][Object.keys(by[t])[0]][0];
+      return h('tr', { 'data-gen': t }, [h('th', { scope: 'row', class: 'pl' }, h('span', { class: 'cl-tp', text: t }))].concat(DAYL.map(function (l, d) {
+        var list = by[t][d] || [];
+        return h('td', {}, list.length ? list.map(function (i) { return chipOf(i, 'button', { type: 'button', 'data-gitem': i.id, onclick: function () { U.openSheet(itemSheet(i.id)); } }); }) :
+          h('button', { class: 'cl-cell none', type: 'button', 'aria-label': t + ', ' + dayFull(d) + ': אין. הוספה', onclick: function () { U.openSheet(itemSheet(null, { w: any.w, d: d, t: t, s: any.s })); } }, '+'));
+      })));
+    }))]))));
+  }
+
+  /** תא בטבלה: מי מנקה את המקום ביום הזה. פריט שמשותף לכמה מקומות – השינוי חל רק על המקום הזה. */
+  function cellSheet(pid, d) {
+    var p = place(pid), cur = (tableData().cell[pid + '|' + d] || []).slice(), also = [];
+    function blank() { return { id: '', w: '', s: '', opt: false, t: '', rest: [] }; }
+    var ents = cur.map(function (i) {
+      var rest = i.p.filter(function (x) { return x !== pid && place(x); });
+      return { id: i.id, w: i.w, s: i.s, opt: i.opt, t: i.t, was: i, rest: rest, keep: placeNames(rest).join(' + ').slice(0, 120), off: false };
+    });
+    if (!ents.length) ents.push(blank());
+    function changed(e) { return e.off || e.w !== e.was.w || e.s !== e.was.s || e.opt !== e.was.opt; }
+    function send(list, btn) {
+      var keep = {};
+      ents.forEach(function (e) { if (e.rest.length) keep[e.id] = e.keep.trim(); });
+      save('cell', { place: pid, day: d, base: cur.map(function (i) { return i.id; }), keep: keep, also: also.slice().sort(),
+        list: list.map(function (e) { return { id: e.id, w: e.w, s: e.s, opt: e.opt, t: e.rest.length ? '' : e.t.trim() }; }) }, false, btn);
+    }
+    return function (el) {
+      U.sheetHead(el, p.n + ' – ' + dayFull(d));
+      el.appendChild(h('p', { class: 'small', text: p.b + (p.f ? ' · ' + p.f : '') + (p.mine ? (p.req ? ' · צריך ' + reqText(p.req) : '') : ' · ' + (p.note || 'לא באחריותנו')) }));
+      var box = h('div'), first = null;
+      el.appendChild(box);
+      function entry(e) {
+        if (e.off) return h('div', { class: 'box cl-ent off' }, [h('p', {}, [h('s', { text: worker(e.was.w).name }), ' יוסר בשמירה. ', h('button', { class: 'link-btn', type: 'button', text: 'ביטול ההסרה', onclick: function () { e.off = false; draw(); } })]), restField(e)]);
+        var b = h('div', { class: 'box cl-ent', 'data-ent': e.id || 'new' }), rest = null;
+        function upd() { if (rest) rest.classList.toggle('hidden', !changed(e)); }
+        var ws = workerSelect('', isCleaner);
+        ws.insertBefore(h('option', { value: '', text: 'בחירת עובד…' }), ws.firstChild);
+        ws.value = e.w;
+        ws.addEventListener('change', function () { e.w = ws.value; upd(); });
+        first = first || ws;
+        b.appendChild(field('מי מנקה', ws));
+        var sh = [['', 'בלי'], ['בוקר', 'בוקר'], ['צהריים', 'צהריים']];
+        if (e.s && !sh.some(function (o) { return o[0] === e.s; })) sh.push([e.s, e.s]);
+        b.appendChild(field('משמרת', chipsField(sh, e.s, function (v) { e.s = v; upd(); })));
+        if (!e.rest.length) {
+          var ti = h('input', { type: 'text', value: e.t, maxlength: '120', placeholder: p.n, 'aria-label': 'מה עושים' });
+          ti.addEventListener('input', function () { e.t = ti.value; });
+          b.appendChild(field('מה עושים (כך זה מופיע אצל העובד)', ti));
+        }
+        var opt = h('input', { type: 'checkbox' });
+        opt.checked = e.opt;
+        opt.addEventListener('change', function () { e.opt = opt.checked; upd(); });
+        b.appendChild(h('label', { class: 'check-row cl-opt' }, [opt, 'לפי הצורך – אם לא בוצע, לא נחשב חוסר']));
+        if (e.rest.length) {
+          b.appendChild(h('p', { class: 'small cl-shared' }, ['🔗 חלק מהפריט "' + e.was.t + '", יחד עם: ' + placeNames(e.rest).join(', ') + '. שינוי כאן חל רק על ' + p.n + '. ',
+            h('button', { class: 'link-btn', type: 'button', text: 'עריכת כל הפריט', onclick: function () { U.replaceSheet(itemSheet(e.id)); } })]));
+          rest = restField(e);
+          b.appendChild(rest);
+          upd();
+        }
+        if (ents.length > 1) b.appendChild(h('button', { class: 'link-btn cl-rm', type: 'button', text: '✕ הסרת העובד מהתא', onclick: function () { if (e.id) e.off = true; else ents.splice(ents.indexOf(e), 1); draw(); } }));
+        return b;
+      }
+      /** מה נשאר אצל העובד משאר המקומות, אחרי שהמקום הזה יצא מהפריט המשותף. */
+      function restField(e) {
+        if (!e.rest.length) return null;
+        var i = h('input', { type: 'text', value: e.keep, maxlength: '120', 'aria-label': 'מה נשאר לעובד', 'data-rest': e.id });
+        i.addEventListener('input', function () { e.keep = i.value; });
+        return h('div', { class: 'cl-rest' }, field('מה נשאר אצל ' + worker(e.was.w).name + ' ביום הזה', i));
+      }
+      function draw() {
+        box.textContent = '';
+        ents.forEach(function (e) { box.appendChild(entry(e)); });
+        box.appendChild(h('button', { class: 'link-btn', type: 'button', text: '+ עוד עובד באותו תא', onclick: function () { ents.push(blank()); draw(); } }));
+        if (ents.some(function (e) { return !e.id; })) box.appendChild(field(cur.length ? 'את העובד החדש להוסיף גם בימים' : 'אותו דבר גם בימים (לא חובה)',
+          multiChips(DAYL.map(function (l, i) { return [i, l]; }).filter(function (o) { return o[0] !== d; }), also)));
+      }
+      draw();
+      var go = h('button', { class: 'btn', type: 'button', text: 'שמירה' });
+      go.addEventListener('click', function () {
+        if (ents.some(function (e) { return !e.off && !e.w && (e.id || !cur.length || e.t.trim() || also.length); })) { U.toast('צריך לבחור מי מנקה.'); return; }
+        send(ents.filter(function (e) { return !e.off && e.w; }), go);
+      });
+      var acts = [go];
+      if (cur.length) acts.push(h('button', { class: 'btn danger', type: 'button', text: 'ריקון התא', onclick: function (ev) {
+        var sh = [];
+        ents.forEach(function (e) { if (e.rest.length) sh = sh.concat(placeNames(e.rest)); });
+        if (!window.confirm('להוריד את הניקיון של "' + p.n + '" ב' + dayFull(d) + ', בכל שבוע?' + (sh.length ? '\nהמקומות האחרים באותו פריט לא משתנים: ' + sh.join(', ') + '.' : ''))) return;
+        send([], ev.currentTarget);
+      } }));
+      el.appendChild(h('div', { class: 'actions' }, acts));
+      el.appendChild(h('p', { class: 'small', text: 'השינוי קבוע, לכל שבוע. לשינוי של פעם אחת: בלשונית "היום", כפתור 📝 ליד הפריט ← "העברה ליום אחר".' }));
+      return cur.length ? null : first;
+    };
+  }
+
   // ---------------------------------------------------------------- תכנית שבועית
   function viewPlan(el) {
     var ws = workersSorted();
@@ -778,7 +1002,12 @@
     U.busy(btn, true, del ? 'מוחק…' : 'שומר…');
     return U.api('cleanSave', { kind: kind, obj: obj, del: !!del }).then(function (r) {
       U.busy(btn, false);
-      if (!r.ok) { if (r.error === 'auth') U.lostLogin(); else U.toast(errText(r)); return; }
+      if (!r.ok) { 
+        if (r.error === 'auth') { U.lostLogin(); return; }
+        U.toast(errText(r));
+        if (r.error === 'changed') { U.closeSheet(); load(true); } // מישהו ערך את אותו תא: מציגים את המצב החדש
+        return;
+      }
       setData(r);
       U.closeSheet();
       U.toast(del ? 'נמחק ✓' : 'נשמר ✓');
@@ -855,7 +1084,7 @@
 
   function itemSheet(id, preset) {
     var it = id ? C.ix.ref[id] : null;
-    var st = it ? { w: it.w, d: it.d, s: it.s, t: it.t, p: it.p.slice(), opt: it.opt } : { w: preset.w, d: preset.d, days: [preset.d], s: '', t: '', p: [], opt: false };
+    var st = it ? { w: it.w, d: it.d, s: it.s, t: it.t, p: it.p.slice(), opt: it.opt } : { w: preset.w, d: preset.d, days: [preset.d], s: preset.s || '', t: preset.t || '', p: [], opt: false };
     return function (el) {
       U.sheetHead(el, it ? 'עריכת פריט בתכנית' : 'פריט חדש בתכנית');
       var title = h('input', { type: 'text', class: 'title-input', value: st.t, placeholder: 'מה עושים? (למשל: שטיפת בית המדרש)', 'aria-label': 'מה עושים' });
@@ -1131,7 +1360,7 @@
       });
       var acts = [go];
       if (p) acts.push(h('button', { class: 'btn danger', type: 'button', text: 'הסרת המקום', onclick: function (e) {
-        if (!window.confirm('להסיר את "' + p.n + '" מהמפה?\nהוא יוסר גם מהפריטים בתכנית.')) return;
+        if (!window.confirm('להסיר את "' + p.n + '"?\nהניקיון של המקום הזה יירד מהתכנית של העובדים. מה שסומן עד היום נשמר.')) return;
         save('place', { id: p.id }, true, e.currentTarget);
       } }));
       el.appendChild(h('div', { class: 'actions' }, acts));
@@ -1374,7 +1603,41 @@
     '.cl-pick-list .check-row { padding: 4px 0; }',
     '.cl-opt { margin-top: 8px; }',
     '.cl-info p { font-size: 15px; }',
-    '.cl-none { margin: 8px 4px; }'
+    '.cl-none { margin: 8px 4px; }',
+    // הטבלה: רחבה יותר משאר המסכים, כותרת הימים ושם המקום נשארים במקום בזמן גלילה
+    'main:has(.cl-grid) { max-width: 1380px; }',
+    '.cl-warn { color: var(--warn); }',
+    '.cl-tbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; align-items: center; }',
+    '.cl-tbar select { width: auto; flex: 1 1 130px; max-width: 230px; padding: 7px 10px; font-size: 15px; background: var(--card); }',
+    '.cl-tbar .btn { width: auto; flex: none; margin-inline-start: auto; }',
+    '.cl-grid-w { overflow: auto; max-height: calc(100vh - 150px); margin: 10px 0; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); -webkit-overflow-scrolling: touch; }',
+    '.cl-grid { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; min-width: 1010px; font-size: 14px; line-height: 1.25; }',
+    '.cl-grid col.p { width: 200px; } .cl-grid col.r { width: 84px; }',
+    '.cl-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--brand); color: var(--brand-text); padding: 8px 4px; font-size: 15px; }',
+    '.cl-grid thead th:first-child { inset-inline-start: 0; z-index: 3; text-align: start; padding-inline-start: 12px; }',
+    '.cl-grid td { border-bottom: 1px solid var(--line); border-inline-start: 1px solid var(--line); padding: 0; height: 46px; vertical-align: top; }',
+    '.cl-grid th.pl { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--card); border-bottom: 1px solid var(--line); padding: 0; text-align: start; height: 46px; }',
+    '.cl-tp { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 5px 10px; border: 0; background: none; font: inherit; color: inherit; text-align: start; overflow-wrap: anywhere; }',
+    'button.cl-tp { cursor: pointer; } .cl-tp .grow { flex: 1; min-width: 0; } .cl-tp .pn { display: block; font-weight: 700; } .cl-tp .ps { font-size: 12px; font-weight: 400; }',
+    '.cl-tg th { background: var(--brand-soft); color: var(--brand); text-align: start; padding: 6px 0; font-weight: 600; }',
+    '.cl-tg b { font-weight: 700; }',
+    '.cl-tg th > span { position: sticky; inset-inline-start: 10px; display: inline-block; }',
+    '.cl-grid td.rq { text-align: center; padding: 4px 4px 2px; }',
+    '.cl-grid td.rq .ps { font-size: 12px; }',
+    '.cl-req { width: 56px; min-height: 0; height: 28px; border-radius: 8px; padding: 0 4px; font-size: 15px; font-weight: 700; text-align: center; text-align-last: center; }',
+    '.cl-cell { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 100%; height: 100%; min-height: 46px; padding: 4px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }',
+    '.cl-cell.none { align-items: center; justify-content: center; color: var(--muted); opacity: .45; font-size: 18px; }',
+    '.cl-tw { display: block; width: 100%; background: hsl(var(--h) 62% 90%); border: 1px solid transparent; border-radius: 8px; padding: 3px 6px; text-align: center; font: inherit; color: inherit; overflow-wrap: anywhere; }',
+    '.cl-tw b { display: block; font-size: 13.5px; } .cl-tw small { display: block; font-size: 12px; color: var(--muted); }',
+    '.cl-tw.opt { background: none; border: 1px dashed hsl(var(--h) 40% 55%); } .cl-tw.dim { opacity: .35; }',
+    '.cl-gen td { padding: 4px; } .cl-gen td > .cl-tw { cursor: pointer; } .cl-gen td > .cl-tw + .cl-tw { margin-top: 3px; } .cl-gen .cl-tp { font-weight: 700; } .cl-gen .cl-cell { min-height: 38px; }',
+    '@media (hover: hover) { .cl-cell:hover, button.cl-tp:hover { background: var(--brand-soft); opacity: 1; } }',
+    '.cl-cell:focus-visible, .cl-tp:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }',
+    '@media (prefers-color-scheme: dark) { .cl-tw { background: hsl(var(--h) 34% 25%); } }',
+    '@media (max-width: 700px) { .cl-grid { min-width: 860px; } .cl-grid col.p { width: 124px; } .cl-grid col.r { width: 72px; } .cl-tp { padding: 4px 6px; gap: 5px; font-size: 13px; } .cl-tbar select { flex-basis: 40%; max-width: none; } }',
+    '.cl-ent.off { opacity: .8; } .cl-rm { color: var(--bad); padding-inline-start: 0; }',
+    '.cl-rest { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }',
+    '.cl-shared .link-btn { padding: 0; font-size: inherit; }'
   ].join('\n');
 
   window.CLEAN = {

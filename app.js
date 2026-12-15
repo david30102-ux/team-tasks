@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.15.0';
+  var APP_VERSION = '2.16.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -4149,7 +4149,7 @@
     if (S.token && !S.seen) { S.seen = { base: new Date().toISOString(), t: {} }; sset('seen', S.seen); }
     if (window.CLEAN) CLEAN.setup({ // מעקב ניקיון (clean.js) מקבל את הכלים של האפליקציה
       h: h, $: $, api: api, sget: sget, sset: sset, sdel: sdel, rid: rid, S: S,
-      openSheet: openSheet, closeSheet: closeSheet, sheetHead: sheetHead, toast: toast, busy: busy, errText: errText, copyText: copyText,
+      openSheet: openSheet, replaceSheet: replaceSheet, closeSheet: closeSheet, sheetHead: sheetHead, toast: toast, busy: busy, errText: errText, copyText: copyText,
       today: today, addDays: addDays, dateOf: dateOf, dayDiff: dayDiff, shortDate: shortDate, hebDate: hebDate, DAYS: DAYS,
       render: render, lostLogin: lostLogin, logout: logoutHere, firstName: firstName, prettyPhone: prettyPhone,
       installBox: installBox, checkForUpdate: checkForUpdate, APP_URL: APP_URL, version: APP_VERSION,
