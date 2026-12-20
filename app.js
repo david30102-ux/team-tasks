@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.18.0';
+  var APP_VERSION = '2.19.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -168,7 +168,7 @@
     V.series = (S.data.series || []).slice();
     V.allComments = (S.data.comments || []).slice();
     V.allFiles = (S.data.files || []).slice();
-    V.notes = (S.data.notes || []).map(function (n) { return Object.assign({}, n, { items: (n.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }) }); });
+    V.notes = (S.data.notes || []).map(function (n) { return Object.assign({}, n, { items: (n.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }), shared: (n.shared || []).slice() }); });
     V.pending = {};
     S.outbox.forEach(function (op) {
       applyLocal(V, op);
@@ -194,15 +194,20 @@
   /** מבצע פעולה על הנתונים במכשיר, בדיוק כמו שהשרת יבצע אותה. */
   function applyLocal(v, op) {
     var me = S.me ? S.me.id : '';
-    if (op.type === 'noteSave') { // פתק: מחליפים את כל התוכן
-      var nn = Object.assign({}, op.note, { updatedAt: op.at }), old = null;
+    if (op.type === 'noteSave') { // פתק: מחליפים את התוכן (הכותב, השיתוף והנעיצה נשארים)
+      var old = null;
+      v.notes = v.notes.filter(function (x) { if (x.id === op.note.id) old = x; return x.id !== op.note.id; });
+      var nn = Object.assign({}, old || { ownerId: me, shared: [], pinned: !!op.note.pinned, createdAt: op.at }, op.note, { updatedAt: op.at });
+      if (old) nn.pinned = old.pinned;
       delete nn.base;
-      v.notes = v.notes.filter(function (x) { if (x.id === nn.id) old = x; return x.id !== nn.id; });
-      nn.createdAt = old ? old.createdAt : op.at;
       v.notes.push(nn);
       return;
     }
-    if (op.type === 'noteDel') { v.notes = v.notes.filter(function (x) { return x.id !== op.id; }); return; }
+    if (op.type === 'noteDel' || op.type === 'noteLeave') { v.notes = v.notes.filter(function (x) { return x.id !== op.id; }); return; }
+    if (op.type === 'notePin' || op.type === 'noteShare') {
+      v.notes.forEach(function (x) { if (x.id !== op.id) return; if (op.type === 'notePin') x.pinned = !!op.pinned; else x.shared = (op.shared || []).slice(); });
+      return;
+    }
     if (op.type === 'create') {
       if (findTask(v, op.task.id)) return;
       var as = op.task.assigneeId || me;
@@ -400,6 +405,7 @@
     }
     derive();
     render();
+    if (NE && NE.refresh) NE.refresh();
   }
 
   function setNet(state) { S.net = state; renderSync(); }
@@ -1472,9 +1478,10 @@
 
   /** note: מה שהתעדכן (מהתראה שנלחצה) – מוצג בראש המשימה. */
   function openTask(id, note) {
+    if (noteById(id)) { showNote(id); return; } // התראה על פתק משותף
     markSeen(id);
     if (!task(id) && !(H.res || []).some(function (t) { return t.id === id; })) {
-      sync(true).then(function () { openSheet(taskSheet(id, note)); });
+      sync(true).then(function () { if (noteById(id)) showNote(id); else openSheet(taskSheet(id, note)); });
       return;
     }
     if (note) sync(true); // שהתגובה/העדכון החדשים יופיעו מיד
@@ -1643,11 +1650,24 @@
 
 
   // ================================================================ פתקים אישיים
-  // פתק = דברים שצריך לרשום ואינם משימות. רק הכותב רואה אותו (גם לא המנהל).
+  // פתק = דברים שצריך לרשום ואינם משימות. רק הכותב רואה אותו (גם לא המנהל), ומי שהוא בחר לשתף איתו.
+  // מי שקיבל פתק משותף קורא ועורך; רק הכותב מוחק ומשנה את השיתוף. נעיצה – לכל אחד לעצמו.
   // נשמר אוטומטית: כשסוגרים את הפתק, וכשיוצאים מהאפליקציה באמצע. טיוטה נשמרת בטלפון תוך כדי הקלדה.
   var NOTE_ITEMS_MAX = 150;
   var NE = null; // הפתק שפתוח לעריכה: {b, commit, resize}
   function noteById(id) { for (var i = 0; i < V.notes.length; i++) if (V.notes[i].id === id) return V.notes[i]; return null; }
+  function noteMine(n) { return !n.ownerId || (!!S.me && n.ownerId === S.me.id); }
+  /** "ליגל, הודיה +2" */
+  function namesShort(ids, max) {
+    var n = ids.map(function (id) { return firstName(uname(id)); });
+    return n.length > max ? n.slice(0, max).join(', ') + ' +' + (n.length - max) : n.join(', ');
+  }
+  function andList(ids) { var n = ids.map(function (id) { return firstName(uname(id)); }); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' ו' + n[n.length - 1]; }
+  function shareTargets() { return V.users.filter(function (u) { return u.active && !u.noApp && u.id !== S.me.id; }).sort(byName); }
+  function showNote(id) {
+    if (S.tab !== 'notes') { S.prevTab = S.tab; S.tab = 'notes'; sset('tab', S.tab); render(); }
+    openNote(id);
+  }
   function noteSort(a, b) {
     if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
     var x = a.updatedAt || '', y = b.updatedAt || '';
@@ -1678,7 +1698,7 @@
   function viewNotes(el, q) {
     el.appendChild(h('div', { class: 'notes-top' }, [
       h('div', { class: 'notes-h', text: '📝 הפתקים שלי' }),
-      h('div', { class: 'small', text: '🔒 רק אתם רואים את הפתקים שלכם. גם המנהל לא רואה אותם.' }),
+      h('div', { class: 'small', text: '🔒 הפתקים שלכם פרטיים: גם המנהל לא רואה אותם. אפשר לשתף פתק מסוים עם מי שתבחרו (👥 שיתוף בתוך הפתק).' }),
       h('div', { class: 'notes-new' }, [
         h('button', { class: 'btn small-btn', type: 'button', text: '📝 פתק חדש', onclick: function () { openNote(null, 'text'); } }),
         h('button', { class: 'btn small-btn secondary', type: 'button', text: '☑ רשימה חדשה', onclick: function () { openNote(null, 'list'); } })
@@ -1713,6 +1733,8 @@
     } else if (n.body) li.appendChild(h('div', { class: 'nc-body', text: n.body }));
     li.appendChild(h('div', { class: 'meta' }, [
       n.pinned ? h('span', { class: 'chip', text: '📌 נעוץ' }) : null,
+      !noteMine(n) ? h('span', { class: 'chip shared', text: '👥 של ' + firstName(uname(n.ownerId)) }) :
+        (n.shared || []).length ? h('span', { class: 'chip shared', text: '👥 עם ' + namesShort(n.shared, 2) }) : null,
       n.kind === 'list' && items.length ? h('span', { class: 'chip' + (doneN === items.length ? ' okc' : ''), text: '☑ ' + doneN + '/' + items.length }) : null,
       h('span', { class: 'chip', text: 'עודכן ' + noteWhen(n.updatedAt) })
     ]));
@@ -1723,6 +1745,14 @@
     if (id && !noteById(id)) { toast('הפתק לא נמצא. ייתכן שנמחק.'); return; }
     if (NE) { var ne = NE; NE = null; ne.commit(); }
     openSheet(noteSheet(id, kind));
+    var n = id && noteById(id);
+    if (n && (!noteMine(n) || (n.shared || []).length)) sync(); // פתק משותף: אולי מישהו שינה אותו הרגע
+  }
+
+  /** ביטול מחיקה: הפתק חוזר עם הנעיצה והשיתוף. */
+  function restoreNote(o, pinned, shared) {
+    queue({ type: 'noteSave', note: Object.assign({ base: '', pinned: pinned }, o) });
+    if (shared && shared.length) queue({ type: 'noteShare', id: o.id, shared: shared });
   }
 
   /** טיוטה שנשארה בטלפון (האפליקציה נסגרה באמצע כתיבה): נשמרת עכשיו. */
@@ -1736,18 +1766,41 @@
     queue({ type: 'noteSave', note: Object.assign({ base: d.base || '' }, o) });
   }
 
+  /** בחירת עובדים לשיתוף פתק. */
+  function noteShareSheet(cur, onSave) {
+    return function (el) {
+      sheetHead(el, '👥 שיתוף הפתק');
+      el.appendChild(h('p', { class: 'small', text: 'מי שתבחרו יראה את הפתק אצלו ב"📝 פתקים", יוכל לקרוא ולערוך אותו (למשל לסמן פריטים ברשימה), ויקבל התראה. רק אתם יכולים למחוק את הפתק או לשנות את השיתוף.' }));
+      var people = shareTargets();
+      if (!people.length) { el.appendChild(h('div', { class: 'empty', text: 'אין עובדים עם אפליקציה לשתף איתם.' })); return null; }
+      var boxes = people.map(function (u) { var b = h('input', { type: 'checkbox', id: 'ns-' + u.id }); b.checked = cur.indexOf(u.id) >= 0; return b; });
+      el.appendChild(h('div', { class: 'multi-box' }, h('div', { class: 'multi-list note-share-list' }, people.map(function (u, i) {
+        return h('label', { class: 'check-row', 'for': 'ns-' + u.id }, [boxes[i], h('span', { text: u.name })]);
+      }))));
+      el.appendChild(h('div', { class: 'actions' }, [
+        h('button', { class: 'btn', type: 'button', text: 'שמירה', onclick: function () {
+          onSave(people.filter(function (u, i) { return boxes[i].checked; }).map(function (u) { return u.id; }));
+        } }),
+        h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', onclick: closeSheet })
+      ]));
+      return null;
+    };
+  }
+
   function noteSheet(id, kind) {
     var src = id ? noteById(id) : null;
     var st = src
-      ? { id: src.id, title: src.title || '', body: src.body || '', kind: src.kind === 'list' ? 'list' : 'text', items: (src.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }), pinned: !!src.pinned }
-      : { id: rid(), title: '', body: '', kind: kind === 'list' ? 'list' : 'text', items: [], pinned: false };
+      ? { id: src.id, title: src.title || '', body: src.body || '', kind: src.kind === 'list' ? 'list' : 'text', items: (src.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }), pinned: !!src.pinned, shared: (src.shared || []).slice() }
+      : { id: rid(), title: '', body: '', kind: kind === 'list' ? 'list' : 'text', items: [], pinned: false, shared: [] };
+    var mine = !src || noteMine(src), ownerId = src && src.ownerId ? src.ownerId : (S.me && S.me.id);
+    var pinSaved = st.pinned; // נעיצה נשמרת בנפרד (לכל אחד לעצמו)
     var base = src ? (src.updatedAt || '') : ''; // מתי עודכן כשפתחנו (כדי לא לדרוס שינוי ממכשיר אחר)
     var existed = !!src;
     var body = null, newItem = null, draftT = 0;
 
     /** מה שנשמר (בלי לשנות את מה שעל המסך). */
     function data() {
-      var o = { id: st.id, title: st.title.trim(), kind: st.kind, pinned: st.pinned };
+      var o = { id: st.id, title: st.title.trim(), kind: st.kind };
       if (st.kind === 'list') {
         o.items = st.items.filter(function (i) { return i.t.trim(); }).map(function (i) { return { t: i.t.trim(), d: i.d ? 1 : 0 }; });
         if (newItem && newItem.value.trim()) o.items = o.items.concat(noteToItems(newItem.value).map(function (i) { return { t: i.t, d: 0 }; })); // הוקלד ולא נוסף
@@ -1771,19 +1824,25 @@
       if (!S.token || !S.me) return;
       var o = data(), js = JSON.stringify(o);
       sdel('noteDraft');
-      if (js === saved) return;
-      var before = saved;
-      saved = js;
-      if (isEmpty(o)) { // כל התוכן נמחק: הפתק נמחק (עם אפשרות ביטול)
-        if (!existed) return;
-        existed = false; base = '';
-        queue({ type: 'noteDel', id: st.id });
-        if (!keepOpen) toast('הפתק הריק נמחק', 'ביטול', function () { queue({ type: 'noteSave', note: Object.assign({ base: '' }, JSON.parse(before)) }); });
-        return;
+      if (js !== saved) {
+        if (isEmpty(o)) { // כל התוכן נמחק
+          if (!existed) { saved = js; return; }
+          if (!mine) { // פתק של מישהו אחר לא נמחק כך
+            if (!keepOpen) toast('פתק משותף לא נמחק כשמרוקנים אותו. כדי להסיר אותו מהרשימה שלכם: "🚪 הסרה מהפתקים שלי".');
+            return;
+          }
+          var before = JSON.parse(saved), pin = st.pinned, sh = st.shared.slice();
+          saved = js; existed = false; base = '';
+          queue({ type: 'noteDel', id: st.id });
+          if (!keepOpen) toast('הפתק הריק נמחק', 'ביטול', function () { restoreNote(before, pin, sh); });
+          return;
+        }
+        saved = js;
+        var op = { type: 'noteSave', note: Object.assign({ base: base }, o) };
+        queue(op);
+        base = op.at; existed = true;
       }
-      var op = { type: 'noteSave', note: Object.assign({ base: base }, o) };
-      queue(op);
-      base = op.at; existed = true;
+      if (existed && st.pinned !== pinSaved) { pinSaved = st.pinned; queue({ type: 'notePin', id: st.id, pinned: st.pinned }); }
     }
     function growBody() {
       if (!body || !body.offsetParent) return;
@@ -1791,6 +1850,7 @@
       grow(body, Math.max(160, vh - 250));
     }
 
+    var ed = { commit: commit, resize: growBody };
     var b = function (el) {
       sheetHead(el, '');
       var h2 = el.querySelector('.sheet-head h2');
@@ -1895,6 +1955,23 @@
         setHead(); setKind(); content(); draft();
         if (body) body.focus(); else if (newItem) newItem.focus();
       });
+      var shareBtn = null, updShare = function () {};
+      if (mine) {
+        shareBtn = h('button', { class: 'opt', type: 'button', onclick: function () {
+          if (isEmpty(data())) { toast('קודם כותבים משהו בפתק, ואז משתפים.'); return; }
+          openSheet(noteShareSheet(st.shared, function (ids) {
+            var added = ids.filter(function (u) { return st.shared.indexOf(u) < 0; });
+            st.shared = ids;
+            closeSheet(); // חזרה לפתק
+            commit(true); // הפתק נשמר עכשיו (גם פתק חדש), ואז השיתוף
+            queue({ type: 'noteShare', id: st.id, shared: ids });
+            updShare(); updFoot();
+            toast(!ids.length ? 'השיתוף בוטל. רק אתם רואים את הפתק.' : added.length ? 'הפתק שותף עם ' + andList(added) + '. הם יקבלו התראה.' : 'השיתוף עודכן.');
+          }));
+        } });
+        updShare = function () { shareBtn.classList.toggle('on', !!st.shared.length); shareBtn.textContent = st.shared.length ? '👥 משותף עם ' + namesShort(st.shared, 2) : '👥 שיתוף'; };
+        updShare();
+      }
       el.appendChild(h('div', { class: 'extras note-tools' }, [
         pinBtn, kindBtn,
         h('button', { class: 'opt', type: 'button', text: '📤 שליחה / העתקה', onclick: function () {
@@ -1911,24 +1988,53 @@
           if (!t.trim()) { toast('הפתק ריק.'); return; }
           openSheet(editSheet(null, { title: t.slice(0, 200), note: lines.join('\n').trim().slice(0, 2000) }));
         } }),
-        h('button', { class: 'opt note-del', type: 'button', text: '🗑 מחיקה', onclick: function () {
-          if (!window.confirm('למחוק את הפתק?')) return;
-          var o = data(), was = existed;
+        shareBtn,
+        mine ? h('button', { class: 'opt note-del', type: 'button', text: '🗑 מחיקה', onclick: function () {
+          if (!window.confirm((st.shared.length ? 'הפתק משותף עם ' + andList(st.shared) + ', והוא יימחק גם אצלם.\n' : '') + 'למחוק את הפתק?')) return;
+          var o = data(), was = existed, pin = st.pinned, sh = st.shared.slice();
           clearTimeout(draftT); sdel('noteDraft');
           NE = null; // לא שומרים בסגירה
           closeSheet();
           if (!was) return; // פתק חדש שעוד לא נשמר
           queue({ type: 'noteDel', id: st.id });
-          toast('הפתק נמחק', 'ביטול', function () { queue({ type: 'noteSave', note: Object.assign({ base: '' }, o) }); });
+          toast('הפתק נמחק', 'ביטול', function () { restoreNote(o, pin, sh); });
+        } }) : h('button', { class: 'opt note-del', type: 'button', text: '🚪 הסרה מהפתקים שלי', onclick: function () {
+          if (!window.confirm('להסיר את הפתק מהרשימה שלכם? הפתק יישאר אצל ' + firstName(uname(ownerId)) + '.')) return;
+          commit(true); // מה ששיניתם עד עכשיו נשמר בפתק
+          NE = null;
+          closeSheet();
+          queue({ type: 'noteLeave', id: st.id });
+          toast('הפתק הוסר מהרשימה שלכם');
         } })
       ]));
-      el.appendChild(h('p', { class: 'small note-foot', text: '🔒 רק אתם רואים את הפתק. הוא נשמר אוטומטית.' +
-        (src && src.updatedAt ? ' עודכן ' + noteWhen(src.updatedAt) + '.' : '') }));
+      var foot = h('p', { class: 'small note-foot' });
+      var updFoot = function () {
+        var cur = noteById(st.id), at = cur && cur.updatedAt;
+        var others = st.shared.filter(function (u) { return S.me && u !== S.me.id; });
+        foot.textContent = (mine ? (st.shared.length ? '👥 משותף עם ' + andList(st.shared) + '. הם יכולים לקרוא ולערוך.' : '🔒 רק אתם רואים את הפתק.')
+          : '👥 הפתק של ' + firstName(uname(ownerId)) + ', והוא משותף אתכם' + (others.length ? ' ועם ' + andList(others) : '') + '. אפשר לקרוא ולערוך.') +
+          ' הוא נשמר אוטומטית.' + (at ? ' עודכן ' + noteWhen(at) + '.' : '');
+      };
+      updFoot();
+      el.appendChild(foot);
+      // מישהו אחר שינה את הפתק בזמן שהוא פתוח כאן, ולא שיניתם בו כלום: מציגים את הגרסה החדשה
+      ed.refresh = function () {
+        var cur = noteById(st.id);
+        if (!cur || !existed || (cur.updatedAt || '') === base || JSON.stringify(data()) !== saved) return;
+        st.title = cur.title || ''; st.body = cur.body || ''; st.kind = cur.kind === 'list' ? 'list' : 'text';
+        st.items = (cur.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; });
+        st.shared = (cur.shared || []).slice();
+        base = cur.updatedAt || '';
+        title.value = st.title;
+        setHead(); setKind(); content(); updFoot(); updShare();
+        saved = JSON.stringify(data());
+      };
       el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: '✓ סיום', onclick: closeSheet })]));
       if (src) return null; // פתק קיים: בלי להקפיץ מקלדת
       return st.kind === 'list' ? newItem : body;
     };
-    NE = { b: b, commit: commit, resize: growBody };
+    ed.b = b;
+    NE = ed;
     return b;
   }
 
