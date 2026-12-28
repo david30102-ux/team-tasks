@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.19.0';
+  var APP_VERSION = '2.20.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -400,6 +400,7 @@
       Object.keys(d).forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
       if (r.allQuotes) d.allQuotes = r.allQuotes;
       if (r.quoteLog) d.quoteLog = r.quoteLog;
+      if (r.intake) d.intake = r.intake;
       S.data = d;
       sset('data', S.data);
     }
@@ -3439,8 +3440,8 @@
     };
   }
 
-  function copyText(text) {
-    var done = function () { toast('ההודעה הועתקה'); };
+  function copyText(text, msg) {
+    var done = function () { toast(msg || 'ההודעה הועתקה'); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
     } else { fallbackCopy(text); done(); }
@@ -3970,6 +3971,84 @@
     };
   }
 
+  /** ההוראות שמעתיקים לעוזר החיצוני (כולל המפתח). */
+  function intakeGuide(key) {
+    var me = S.me.name;
+    return [
+      'הוספת משימה לאפליקציה "משימות צוות" (בשם ' + me + ').',
+      'שולחים בקשת POST עם גוף JSON לכתובת:',
+      SERVER,
+      '',
+      'דוגמה ב-curl (עם -L, כי Google מפנה לכתובת אחרת; בלי -X POST):',
+      "curl -sL -H 'Content-Type: application/json' -d '{\"action\":\"addTask\",\"key\":\"" + key + "\",\"title\":\"להתקשר לספק\",\"assignee\":\"משה\",\"dueDate\":\"2027-01-05\",\"priority\":\"high\"}' '" + SERVER + "'",
+      '',
+      'שדות:',
+      '• action – תמיד "addTask" (חובה)',
+      '• key – המפתח הסודי (חובה): ' + key,
+      '• title – כותרת המשימה (חובה, עד 200 תווים)',
+      '• note – הערה (לא חובה, עד 2000 תווים)',
+      '• dueDate – תאריך יעד, YYYY-MM-DD (לא חובה)',
+      '• priority – high (דחוף) / normal (רגיל, ברירת מחדל) / low (לא דחוף)',
+      '• assignee – למי המשימה: שם העובד כמו באפליקציה, או שם פרטי. ריק = ' + me,
+      '• remindAt – תזכורת, "YYYY-MM-DD HH:MM" לפי שעון ישראל (לא חובה)',
+      '• notifyAt – במשימה לעובד אחר: מתי תגיע אליו ההתראה, "YYYY-MM-DD HH:MM" (לא חובה; בלי זה – מיד)',
+      '• personal – true = משימה אישית 🔒 (רק במשימה ל' + me + ')',
+      '• id – מזהה משלך, 8–40 אותיות באנגלית וספרות (לא חובה). שליחה חוזרת עם אותו id לא יוצרת משימה כפולה.',
+      '',
+      'תשובה כשהצליח: {"ok":true,"id":"…","assignee":"…","status":"open"} (status "pending" = ממתינה לאישור העובד).',
+      'שגיאה: {"ok":false,"error":"…"}. ב-assignee_not_found או assignee_ambiguous מגיעה ב-options רשימת השמות – שואלים את ' + me + ' למי התכוון.',
+      'שגיאות נוספות: bad_key, no_title, bad_date, bad_priority, bad_remind, bad_notify, too_many (יותר מ-60 משימות בשעה).'
+    ].join('\n');
+  }
+
+  /** מנהל: חיבור לעוזר חיצוני (למשל Claude) שמוסיף משימות. המפתח מוצג פעם אחת בלבד. */
+  function intakeSheet(newKey) {
+    return function (el) {
+      sheetHead(el, '🤖 חיבור לעוזר (Claude)');
+      var ik = S.data.intake || { on: false };
+      el.appendChild(h('p', { text: 'עוזר חיצוני (למשל Claude) יכול להוסיף משימות בשמך בעזרת מפתח סודי. המשימה נוצרת כאילו הוספת אותה בעצמך: המקבל מקבל התראה, ועובד אחר צריך לאשר אותה.' }));
+      if (newKey) {
+        el.appendChild(h('div', { class: 'box intake-new' }, [
+          h('h3', { text: '🔑 המפתח החדש' }),
+          h('p', { class: 'msg warn', text: 'המפתח מוצג רק עכשיו. מעתיקים את ההוראות ומדביקים אצל העוזר. מי שמחזיק את המפתח יכול להוסיף משימות, אז לא שולחים אותו לאף אחד אחר.' }),
+          h('div', { class: 'pre ltr intake-key', text: newKey }),
+          h('div', { class: 'actions' }, [
+            h('button', { class: 'btn', type: 'button', text: '📋 העתקת ההוראות לעוזר', onclick: function () { copyText(intakeGuide(newKey), 'ההוראות הועתקו ✓ עכשיו מדביקים אותן אצל העוזר'); } }),
+            h('button', { class: 'btn secondary', type: 'button', text: '📋 רק המפתח', onclick: function () { copyText(newKey, 'המפתח הועתק ✓'); } })
+          ])
+        ]));
+      } else if (ik.on) {
+        el.appendChild(h('div', { class: 'info intake-on' }, '✅ מחובר. המפתח נוצר ב-' + fullDate(ik.at) +
+          (ik.count ? ' · נוספו ' + ik.count + ' משימות, האחרונה ב-' + fullDate(ik.last) + ' ' + timeOf(ik.last) : ' · עוד לא נוספו משימות')));
+      } else {
+        el.appendChild(h('p', { class: 'small', text: 'כרגע אין חיבור. לוחצים "יצירת מפתח", ואז מעתיקים את ההוראות לעוזר.' }));
+      }
+      var gen = h('button', { class: 'btn' + (ik.on ? ' secondary' : ''), type: 'button', text: ik.on ? '🔑 מפתח חדש (הישן יפסיק לעבוד)' : '🔑 יצירת מפתח', onclick: function () {
+        if (ik.on && !window.confirm('ליצור מפתח חדש? המפתח הקודם יפסיק לעבוד, וצריך יהיה לתת לעוזר את החדש.')) return;
+        busy(gen, true, 'יוצר…');
+        api('intakeKey', {}).then(function (r) {
+          busy(gen, false);
+          if (!r.ok) { if (r.error === 'auth') lostLogin(); else toast(errText(r)); return; }
+          takeSnapshot(r);
+          replaceSheet(intakeSheet(r.key));
+        });
+      } });
+      var row = [gen];
+      if (ik.on) row.push(h('button', { class: 'btn danger', type: 'button', text: '⛔ ניתוק', onclick: function (e) {
+        if (!window.confirm('לנתק את העוזר? המפתח יפסיק לעבוד מיד.')) return;
+        var b = e.currentTarget; busy(b, true, 'מנתק…');
+        api('intakeKey', { off: true }).then(function (r) {
+          busy(b, false);
+          if (!r.ok) { if (r.error === 'auth') lostLogin(); else toast(errText(r)); return; }
+          takeSnapshot(r);
+          replaceSheet(intakeSheet());
+          toast('העוזר נותק. המפתח כבר לא עובד.');
+        });
+      } }));
+      el.appendChild(h('div', { class: 'actions' }, row));
+    };
+  }
+
   function settingsSheet() {
     return function (el) {
       sheetHead(el, 'הגדרות');
@@ -3984,6 +4063,7 @@
       links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '🔁 משימות חוזרות', onclick: function () { openSheet(seriesListSheet()); } }));
       links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '📅 ייבוא מהיומן', onclick: function () { openSheet(calImportSheet()); } }));
       if (isMgr()) links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '💬 משפט השראה', onclick: function () { openSheet(quoteNowSheet()); } }));
+      if (isMgr()) links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '🤖 חיבור לעוזר', onclick: function () { openSheet(intakeSheet()); } }));
       if (isMgr() && SHOW_QUOTES) links.appendChild(h('button', { class: 'btn secondary', type: 'button', text: '💬 משפטי השראה', onclick: function () { openSheet(quotesSheet()); } }));
       el.appendChild(links);
       el.appendChild(h('div', { class: 'box' }, [
