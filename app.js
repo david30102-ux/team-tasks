@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.21.0';
+  var APP_VERSION = '2.22.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -147,7 +147,7 @@
   }
 
   // ================================================================ מצב
-  function emptyData() { return { ver: '', users: [], tasks: [], comments: [], files: [], series: [], quotes: [], settings: { quoteDays: 1 }, holy: [], notes: [] }; }
+  function emptyData() { return { ver: '', users: [], tasks: [], comments: [], files: [], series: [], quotes: [], settings: { quoteDays: 1 }, holy: [], notes: [], projects: [] }; }
   var S = {
     token: sget('token', ''),
     me: sget('me', null),
@@ -160,7 +160,7 @@
     net: 'ok',
     flushing: false, syncing: false, uploading: false, retryTimer: 0, dragging: false, renderLater: false
   };
-  var V = { tasks: [], users: [], series: [], comments: {}, files: {}, pending: {}, notes: [] }; // הנתונים מהשרת + פעולות שעוד לא נשלחו
+  var V = { tasks: [], users: [], series: [], comments: {}, files: {}, pending: {}, notes: [], projects: [] }; // הנתונים מהשרת + פעולות שעוד לא נשלחו
 
   function derive() {
     V.users = S.data.users || [];
@@ -169,6 +169,7 @@
     V.allComments = (S.data.comments || []).slice();
     V.allFiles = (S.data.files || []).slice();
     V.notes = (S.data.notes || []).map(function (n) { return Object.assign({}, n, { items: (n.items || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; }), shared: (n.shared || []).slice() }); });
+    V.projects = (S.data.projects || []).map(function (p) { return Object.assign({}, p, { shared: (p.shared || []).slice() }); });
     V.pending = {};
     S.outbox.forEach(function (op) {
       applyLocal(V, op);
@@ -208,12 +209,23 @@
       v.notes.forEach(function (x) { if (x.id !== op.id) return; if (op.type === 'notePin') x.pinned = !!op.pinned; else x.shared = (op.shared || []).slice(); });
       return;
     }
+    if (/^proj/.test(op.type)) { projLocal(v, op, me); return; } // פרויקטים
     if (op.type === 'create') {
       if (findTask(v, op.task.id)) return;
       var as = op.task.assigneeId || me;
-      v.tasks.push(Object.assign({ note: '', priority: 'normal', dueDate: '', remindAt: '', rank: null }, op.task, {
-        assigneeId: as, createdById: me, createdAt: op.at, assignedAt: op.at, updatedAt: op.at, status: as === me || (user(as) || {}).noApp ? 'open' : 'pending'
-      }));
+      var par = op.task.parentId ? findTask(v, op.task.parentId) : null;
+      var nt = Object.assign({ note: '', priority: 'normal', dueDate: '', remindAt: '', rank: null, stepRank: null, waitFor: '', memo: [] }, op.task, {
+        assigneeId: as, createdById: me, assignedById: me, createdAt: op.at, assignedAt: op.at, updatedAt: op.at, status: as === me || (user(as) || {}).noApp ? 'open' : 'pending'
+      });
+      if (par) { nt.projectId = par.projectId || ''; nt.parentTitle = par.title; if (par.personal) nt.personal = true; }
+      if (as !== me) delete nt.hideMine;
+      v.tasks.push(nt);
+      return;
+    }
+    if (op.type === 'stepOrder') {
+      var sp = {};
+      op.ids.forEach(function (id, i) { sp[id] = i + 1; });
+      v.tasks.forEach(function (t) { if (t.parentId === op.id && sp[t.id]) t.stepRank = sp[t.id]; });
       return;
     }
     if (op.type === 'createSeries') {
@@ -234,11 +246,12 @@
     switch (op.type) {
       case 'update':
         if ('assigneeId' in op.fields && op.fields.assigneeId !== t.assigneeId) {
-          t.rank = null; t.assignedAt = op.at; t.reason = ''; t.respondedAt = '';
+          t.rank = null; t.assignedAt = op.at; t.reason = ''; t.respondedAt = ''; t.assignedById = me; t.waitFor = ''; t.hideMine = false;
           if (t.status !== 'done' && t.status !== 'cancelled') t.status = (op.fields.assigneeId === me || op.fields.assigneeId === t.createdById || (user(op.fields.assigneeId) || {}).noApp) ? 'open' : 'pending';
         }
         if ('remindAt' in op.fields && op.fields.remindAt !== t.remindAt) t.remindSent = false;
         Object.assign(t, op.fields);
+        if ('projectId' in op.fields) v.tasks.forEach(function (s) { if (s.parentId === t.id) s.projectId = op.fields.projectId; }); // הצעדים עוברים עם המשימה הראשית
         break;
       case 'accept':
         if (t.status === 'pending') { t.status = 'open'; t.respondedAt = op.at; t.notifyAt = ''; }
@@ -317,7 +330,13 @@
     no_device: 'המכשיר עוד לא רשום להתראות. לחצו קודם "הפעלת התראות".',
     server_error: 'תקלה בשרת. נסו שוב, ואם זה חוזר, ספרו למנהל.',
     no_server: 'השרת עוד לא הוגדר.',
-    too_many_notes: 'אפשר לשמור עד 300 פתקים. מחקו פתקים ישנים ונסו שוב.'
+    too_many_notes: 'אפשר לשמור עד 300 פתקים. מחקו פתקים ישנים ונסו שוב.',
+    personal_task: 'משימה אישית נשארת אצלך.',
+    bad_parent: 'המשימה הראשית לא נמצאה.',
+    parent_closed: 'המשימה הראשית כבר סגורה. פתחו אותה מחדש כדי להוסיף צעדים.',
+    bad_project: 'הפרויקט לא נמצא, או שהשיתוף שלו הוסר.',
+    proj_changed: 'מישהו אחר עדכן בינתיים את הרשימה בפרויקט. הרשימה רועננה – בדקו ועדכנו שוב.',
+    too_many_projects: 'אפשר עד 100 פרויקטים. העבירו לארכיון או מחקו פרויקטים ישנים.'
   };
   function errText(r) {
     var t = ERR[r && r.error] || ('שגיאה: ' + ((r && (r.message || r.error)) || 'לא ידועה'));
@@ -697,7 +716,7 @@
   function activity() {
     var me = S.me.id, out = [];
     V.tasks.forEach(function (t) {
-      var mine = t.assigneeId === me, gave = t.createdById === me && t.assigneeId !== me;
+      var mine = t.assigneeId === me, gave = giverOf(t) === me && t.assigneeId !== me;
       if (!mine && !gave) return;
       var since = seenAt(t.id);
       (V.comments[t.id] || []).forEach(function (c) {
@@ -728,6 +747,9 @@
     $('btnNotes').classList.toggle('hidden', sc);
     $('btnNotes').classList.toggle('on', S.tab === 'notes');
     $('btnNotes').setAttribute('aria-pressed', S.tab === 'notes' ? 'true' : 'false');
+    $('btnProj').classList.toggle('hidden', sc);
+    $('btnProj').classList.toggle('on', S.tab === 'projects');
+    $('btnProj').setAttribute('aria-pressed', S.tab === 'projects' ? 'true' : 'false');
     document.querySelector('.top .brandname').textContent = sc ? 'ניקיון' : 'משימות';
     if (sc) { CLEAN.renderScoped(); renderSync(); refreshSheet(); return; } // עובד ניקיון / עמדה: רק מסך הניקיון
     renderTabs();
@@ -754,8 +776,8 @@
 
   function renderTabs() {
     var me = S.me.id;
-    var mineN = V.tasks.filter(function (t) { return t.assigneeId === me && (t.status === 'pending' || (t.status === 'open' && !isFuture(t))); }).length;
-    var givenN = V.tasks.filter(function (t) { return t.createdById === me && t.assigneeId !== me && isActive(t) || (t.createdById === me && (t.status === 'rejected' || t.status === 'returned')); }).length;
+    var mineN = V.tasks.filter(function (t) { return t.assigneeId === me && (t.status === 'pending' || (t.status === 'open' && !isFuture(t) && inMine(t))); }).length;
+    var givenN = V.tasks.filter(function (t) { return giverOf(t) === me && t.assigneeId !== me && isActive(t); }).length;
     var tabs = [['mine', 'שלי', mineN], ['given', 'נתתי', givenN]];
     myWorkers().forEach(function (u) { // לשונית לכל עובד בלי אפליקציה שאני אחראי עליו (מנהל: לכולם)
       var n = V.tasks.filter(function (t) { return t.assigneeId === u.id && t.status === 'open' && !isFuture(t); }).length;
@@ -768,7 +790,7 @@
     if (isMgr()) tabs.push(['team', 'צוות', 0]);
     if (S.me.cleanAdmin && window.CLEAN) { var cb = CLEAN.badge(); tabs.push(['clean', cb ? '🧹' : '🧹 ניקיון', cb]); } // עם בקשות שמחכות: רק הסמל והמונה, כדי שהמספר לא ייחתך
     tabs.push(['history', 'היסטוריה', 0]);
-    if (S.tab !== 'notes' && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים: נפתחים מהכפתור למעלה
+    if (S.tab !== 'notes' && S.tab !== 'projects' && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים ופרויקטים: נפתחים מהכפתורים למעלה
     var nav = $('tabs');
     nav.textContent = '';
     nav.classList.toggle('many', tabs.length > 4);
@@ -787,10 +809,11 @@
     searchBar();
     el.textContent = '';
     $('fab').classList.toggle('hidden', S.tab === 'clean');
-    $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : 'משימה חדשה');
+    $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : S.tab === 'projects' ? 'פרויקט חדש' : 'משימה חדשה');
     var q = (LQ[S.tab] || '').trim();
     if (S.tab === 'clean') CLEAN.view(el);
     else if (S.tab === 'notes') viewNotes(el, q);
+    else if (S.tab === 'projects') viewProjects(el, q);
     else if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
     else if (S.tab.indexOf('w:') === 0) viewWorker(el, S.tab.slice(2));
     else if (S.tab === 'given') viewGiven(el);
@@ -801,11 +824,11 @@
 
   // ---------------------------------------------------------------- חיפוש ב"שלי" / "נתתי" / "צוות"
   // תיבת החיפוש יושבת מחוץ ל-#view, כך שעדכון הרשימה לא סוגר את המקלדת באמצע הקלדה.
-  var LQ = { mine: '', given: '', team: '', notes: '' };
-  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים' };
+  var LQ = { mine: '', given: '', team: '', notes: '', projects: '' };
+  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים', projects: '🔍 חיפוש בפרויקטים' };
   function searchBar() {
     var wrap = $('searchWrap'), qi = $('listQ'), x = $('listQx');
-    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0);
+    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0) && (S.tab !== 'projects' || V.projects.length > 3);
     wrap.classList.toggle('hidden', !on);
     if (!on) return;
     if (!qi.getAttribute('data-wired')) {
@@ -837,9 +860,9 @@
     var me = S.me.id, words = norm(q).split(/\s+/).filter(Boolean);
     var hits = V.tasks.filter(function (t) {
       if (S.tab === 'mine' && t.assigneeId !== me) return false;
-      if (S.tab === 'given' && (t.createdById !== me || t.assigneeId === me)) return false;
+      if (S.tab === 'given' && (giverOf(t) !== me || t.assigneeId === me)) return false;
       if (S.tab.indexOf('w:') === 0 && t.assigneeId !== S.tab.slice(2)) return false;
-      var hay = norm(t.title + ' ' + (t.note || '') + ' ' + uname(t.assigneeId) + ' ' + uname(t.createdById) + ' ' + contactsText(t.contacts, true));
+      var hay = norm(t.title + ' ' + (t.note || '') + ' ' + uname(t.assigneeId) + ' ' + uname(t.createdById) + ' ' + contactsText(t.contacts, true) + ' ' + projName(t.projectId) + ' ' + (t.waitFor || ''));
       return words.every(function (w) { return hay.indexOf(w) >= 0; });
     });
     var rank = { pending: 0, rejected: 0, returned: 0, open: 1, done: 2, cancelled: 3 };
@@ -879,7 +902,7 @@
   /** המשימות הפתוחות שלי: "להיום" (היום ומה שעבר), קבוצות דחיפות (בלי תאריך), ועתידיות (מחר והלאה). */
   function myOpen(uid) {
     var me = uid || S.me.id, td = today();
-    var open = V.tasks.filter(function (t) { return t.assigneeId === me && t.status === 'open'; });
+    var open = V.tasks.filter(function (t) { return t.assigneeId === me && t.status === 'open' && inMine(t); });
     var todayL = [], future = [], undated = [];
     open.forEach(function (t) {
       if (t.rank === undefined) t.rank = null;
@@ -1238,8 +1261,8 @@
   // ---------------------------------------------------------------- "נתתי"
   function viewGiven(el) {
     var me = S.me.id;
-    var given = V.tasks.filter(function (t) { return t.createdById === me && t.assigneeId !== me; });
-    var back = V.tasks.filter(function (t) { return t.createdById === me && (t.status === 'rejected' || t.status === 'returned'); });
+    var given = V.tasks.filter(function (t) { return giverOf(t) === me && t.assigneeId !== me; });
+    var back = V.tasks.filter(function (t) { return giverOf(t) === me && (t.status === 'rejected' || t.status === 'returned'); });
     var late = given.filter(acceptLate);
     var waiting = given.filter(function (t) { return t.status === 'pending' && !acceptLate(t); });
     var working = given.filter(function (t) { return t.status === 'open'; }).sort(autoCmp);
@@ -1427,7 +1450,14 @@
     if (mode !== 'today' && t.remindAt && !t.remindSent && active && t.remindAt > nowIso) meta.appendChild(chip('⏰ ' + (remindDay(t) === t.dueDate ? timeOf(t.remindAt) : whenLabel(t.remindAt)), 'remind'));
     if (t.personal) meta.appendChild(chip('🔒 אישי', 'pers'));
     if (t.seriesId) meta.appendChild(chip('🔁', ''));
-    if ((mode === 'mine' || mode === 'pending' || mode === 'today' || mode === 'future' || mode === 'search') && t.createdById !== me) meta.appendChild(chip('מאת ' + uname(t.createdById), ''));
+    if ((mode === 'mine' || mode === 'pending' || mode === 'today' || mode === 'future' || mode === 'search') && giverOf(t) !== me) meta.appendChild(chip('מאת ' + uname(giverOf(t)), ''));
+    if (mode === 'proj' && t.assigneeId !== me) meta.appendChild(chip('אצל ' + uname(t.assigneeId), ''));
+    // משימה מורכבת: כמה צעדים בוצעו; צעד: של איזו משימה; ממתין ל…; פרויקט
+    var si = !t.parentId ? stepInfo(t) : null;
+    if (si) meta.appendChild(chip('📦 ' + si.done + '/' + si.n, si.done === si.n ? 'okc' : 'stepc'));
+    if (t.parentId && t.parentTitle && mode !== 'step') meta.appendChild(chip('📦 חלק מ: ' + t.parentTitle, ''));
+    if (t.waitFor && isActive(t)) meta.appendChild(chip('⏳ ממתין: ' + t.waitFor, 'pend'));
+    if (t.projectId && proj(t.projectId) && mode !== 'proj') meta.appendChild(chip('🏗️ ' + projName(t.projectId), 'projc'));
     if (mode === 'given' || ((mode === 'history' || mode === 'search') && t.assigneeId !== me)) meta.appendChild(chip('אצל ' + uname(t.assigneeId), ''));
     if (mode === 'team' && t.createdById !== t.assigneeId) meta.appendChild(chip('מאת ' + uname(t.createdById), ''));
     // התראה מאוחרת שעוד לא נשלחה (ב"נתתי", בצוות ובמסך של עובד בלי אפליקציה)
@@ -1456,7 +1486,11 @@
     if (V.pending[t.id]) meta.appendChild(chip('⏳ ממתין לשמירה', 'pend'));
 
     var prName = { high: 'דחוף', normal: 'רגיל', low: 'לא דחוף' }[prOf(t)];
-    var body = h('div', { class: 'body' }, [h('div', { class: 'ttl' }, [h('span', { class: 'pdot p-' + prOf(t), title: prName, 'aria-label': prName }), t.title]), meta]);
+    var body = h('div', { class: 'body' }, [h('div', { class: 'ttl' }, [h('span', { class: 'pdot p-' + prOf(t), title: prName, 'aria-label': prName }), si ? '📦 ' : '', t.title]), meta]);
+    if (si && si.next && isActive(t)) { // שורה אחת + הצעד הבא
+      var nx = si.next;
+      body.appendChild(h('div', { class: 'next-step', text: '▸ הבא: ' + nx.title + (nx.assigneeId !== t.assigneeId ? ' · ' + firstName(uname(nx.assigneeId)) : '') + (nx.waitFor ? ' · ⏳ ' + nx.waitFor : '') }));
+    }
     add(li, [check, body]);
     if (mode === 'pending') {
       body.appendChild(h('div', { class: 'card-acts' }, [
@@ -1480,9 +1514,10 @@
   /** note: מה שהתעדכן (מהתראה שנלחצה) – מוצג בראש המשימה. */
   function openTask(id, note) {
     if (noteById(id)) { showNote(id); return; } // התראה על פתק משותף
+    if (proj(id)) { openProject(id); return; }  // התראה על פרויקט (שיתוף, רשומה ביומן)
     markSeen(id);
     if (!task(id) && !(H.res || []).some(function (t) { return t.id === id; })) {
-      sync(true).then(function () { if (noteById(id)) showNote(id); else openSheet(taskSheet(id, note)); });
+      sync(true).then(function () { if (noteById(id)) showNote(id); else if (proj(id)) openProject(id); else openSheet(taskSheet(id, note)); });
       return;
     }
     if (note) sync(true); // שהתגובה/העדכון החדשים יופיעו מיד
@@ -1495,6 +1530,11 @@
     if (!t) return;
     if (!canDone(t)) { toast('רק ' + uname(t.assigneeId) + ' יכול/ה לסמן שהמשימה בוצעה.'); return; }
     if (t.status === 'open' || t.status === 'pending') {
+      var openSteps = t.parentId ? [] : stepsOf(id).filter(isActive);
+      if (openSteps.length) { // משימה ראשית עם צעדים פתוחים
+        if (!window.confirm('יש במשימה ' + (openSteps.length === 1 ? 'צעד פתוח אחד' : openSteps.length + ' צעדים פתוחים') + '.\nלבטל ' + (openSteps.length === 1 ? 'אותו' : 'אותם') + ' ולסמן שהמשימה בוצעה?')) return;
+        openSteps.forEach(function (s) { queue({ type: 'cancel', id: s.id }); });
+      }
       queue({ type: 'done', id: id });
       toast(CHEERS[Math.floor(Math.random() * CHEERS.length)], 'ביטול', function () { queue({ type: 'reopen', id: id }); });
     } else if (t.status === 'done') {
@@ -1768,10 +1808,10 @@
   }
 
   /** בחירת עובדים לשיתוף פתק. */
-  function noteShareSheet(cur, onSave) {
+  function noteShareSheet(cur, onSave, title, text) {
     return function (el) {
-      sheetHead(el, '👥 שיתוף הפתק');
-      el.appendChild(h('p', { class: 'small', text: 'מי שתבחרו יראה את הפתק אצלו ב"📝 פתקים", יוכל לקרוא ולערוך אותו (למשל לסמן פריטים ברשימה), ויקבל התראה. רק אתם יכולים למחוק את הפתק או לשנות את השיתוף.' }));
+      sheetHead(el, title || '👥 שיתוף הפתק');
+      el.appendChild(h('p', { class: 'small', text: text || 'מי שתבחרו יראה את הפתק אצלו ב"📝 פתקים", יוכל לקרוא ולערוך אותו (למשל לסמן פריטים ברשימה), ויקבל התראה. רק אתם יכולים למחוק את הפתק או לשנות את השיתוף.' }));
       var people = shareTargets();
       if (!people.length) { el.appendChild(h('div', { class: 'empty', text: 'אין עובדים עם אפליקציה לשתף איתם.' })); return null; }
       var boxes = people.map(function (u) { var b = h('input', { type: 'checkbox', id: 'ns-' + u.id }); b.checked = cur.indexOf(u.id) >= 0; return b; });
@@ -2039,6 +2079,656 @@
     return b;
   }
 
+  // ================================================================ משימה מורכבת (משימה ראשית + צעדים)
+  // כל צעד הוא משימה רגילה (אחראי, תאריך, תזכורת, העברה) עם parentId. רמה אחת בלבד.
+  function giverOf(t) { return t.assignedById || t.createdById; } // מי שנתן (העביר לאחרונה); במשימה ישנה – מי שיצר
+  function stepRankOf(s) { return s.stepRank === null || s.stepRank === undefined || s.stepRank === '' ? 1e9 : Number(s.stepRank); }
+  function stepsOf(id) {
+    return V.tasks.filter(function (s) { return s.parentId === id && s.status !== 'cancelled'; })
+      .sort(function (a, b) { return (stepRankOf(a) - stepRankOf(b)) || (a.createdAt || '').localeCompare(b.createdAt || ''); });
+  }
+  function nextStepRank(id) { var m = 0; V.tasks.forEach(function (s) { if (s.parentId === id && stepRankOf(s) < 1e9) m = Math.max(m, stepRankOf(s)); }); return m + 1; }
+  /** {n: כמה צעדים, done: כמה בוצעו, next: הצעד הבא}, או null כשאין צעדים. */
+  function stepInfo(t) {
+    var l = stepsOf(t.id);
+    if (!l.length) return null;
+    return { n: l.length, done: l.filter(function (s) { return s.status === 'done'; }).length, next: l.filter(isActive)[0] || null };
+  }
+  function dueNow(t) { var d = taskDay(t); return !!d && d <= today(); }
+  /** האם המשימה מופיעה ב"שלי" של מי שהיא אצלו. */
+  function inMine(t) {
+    var p = t.parentId ? task(t.parentId) : null;
+    if (p && p.assigneeId === t.assigneeId && isActive(p)) return dueNow(t); // צעד במשימה מורכבת שלי: מופיע בתוכה, ול"להיום" ביום שלו
+    if (t.hideMine) return dueNow(t);                                         // הוסתרה (פרויקט): רק ביום התזכורת / המעקב
+    return true;
+  }
+  var STEPS_OPEN = {}, MEMO_OPEN = {};
+  function addSteps(t, titles) {
+    var r = nextStepRank(t.id), as = user(t.assigneeId) ? t.assigneeId : S.me.id;
+    titles.forEach(function (v, i) {
+      v = String(v || '').trim().slice(0, 200);
+      if (v) queue({ type: 'create', task: { id: rid(), title: v, parentId: t.id, assigneeId: as, stepRank: r + i } });
+    });
+  }
+  function moveStep(pid, sid, dir) {
+    var ids = stepsOf(pid).map(function (s) { return s.id; }), i = ids.indexOf(sid), j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    ids[i] = ids[j]; ids[j] = sid;
+    queue({ type: 'stepOrder', id: pid, ids: ids });
+  }
+  function stepsBox(t, can) {
+    var wrap = h('div', { class: 'steps-box' }), list = stepsOf(t.id);
+    if (!list.length && !STEPS_OPEN[t.id]) {
+      if (can && isActive(t)) wrap.appendChild(h('button', { class: 'btn secondary small-btn', type: 'button', text: '📦 לפרק לצעדים', onclick: function () {
+        STEPS_OPEN[t.id] = 1; refreshSheet();
+        var x = document.querySelector('.step-add'); if (x) x.focus();
+      } }));
+      return wrap;
+    }
+    var done = list.filter(function (s) { return s.status === 'done'; }).length;
+    wrap.appendChild(h('div', { class: 'sec' }, [h('span', { text: '📦 צעדים' + (list.length ? ' (' + done + '/' + list.length + ')' : '') })]));
+    var ul = h('ul', { class: 'steps' });
+    list.forEach(function (s, i) {
+      var chk = h('button', { class: 'check', type: 'button', 'aria-label': s.status === 'done' ? 'החזרה לפתוחות' : 'סימון כבוצע' }, h('span', { class: 'ring', text: s.status === 'done' ? '✓' : '' }));
+      if (canDone(s) && (s.status === 'open' || s.status === 'done')) chk.addEventListener('click', function (e) { e.stopPropagation(); toggleDone(s.id); });
+      else chk.disabled = true;
+      var sub = [];
+      if (s.assigneeId !== t.assigneeId) sub.push('👤 ' + firstName(uname(s.assigneeId)) + (s.status === 'pending' ? ' (ממתין לאישור)' : s.status === 'rejected' || s.status === 'returned' ? ' (חזר: ' + s.reason + ')' : ''));
+      var d = taskDay(s);
+      if (d && isActive(s)) sub.push(dueLabel(d).text);
+      if (s.waitFor && isActive(s)) sub.push('⏳ ' + s.waitFor);
+      if ((V.comments[s.id] || []).some(function (c) { return c.kind !== 'system'; })) sub.push('💬');
+      var li = h('li', { class: 'step is-' + s.status, 'data-id': s.id, onclick: function () { openSheet(taskSheet(s.id)); } },
+        [chk, h('div', { class: 'step-body' }, [h('div', { class: 'step-t', text: s.title }), sub.length ? h('div', { class: 'step-sub', text: sub.join(' · ') }) : null])]);
+      if (can && list.length > 1) {
+        li.appendChild(h('span', { class: 'step-mv' }, [
+          i > 0 ? h('button', { class: 'mv', type: 'button', 'aria-label': 'למעלה', text: '▲', onclick: function (e) { e.stopPropagation(); moveStep(t.id, s.id, -1); } }) : null,
+          i < list.length - 1 ? h('button', { class: 'mv', type: 'button', 'aria-label': 'למטה', text: '▼', onclick: function (e) { e.stopPropagation(); moveStep(t.id, s.id, 1); } }) : null
+        ]));
+      }
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    if (can && isActive(t)) {
+      var inp = h('input', { type: 'text', class: 'step-add', maxlength: '200', placeholder: '➕ צעד חדש – כותבים ולוחצים Enter', 'data-keep': 'step-' + t.id, enterkeyhint: 'enter', 'aria-label': 'צעד חדש' });
+      var addNow = function () { var v = inp.value.trim(); if (!v) return; inp.value = ''; addSteps(t, [v]); var x = document.querySelector('.step-add'); if (x) x.focus(); };
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addNow(); } });
+      wrap.appendChild(h('div', { class: 'step-add-row' }, [inp, h('button', { class: 'btn small-btn', type: 'button', text: 'הוספה', onclick: addNow })]));
+      wrap.appendChild(h('div', { class: 'extras' }, [
+        h('button', { class: 'opt', type: 'button', text: '📋 הדבקת כמה שורות', onclick: function () {
+          openSheet(linesSheet('📋 צעדים מכמה שורות', 'מדביקים או כותבים רשימה: כל שורה תהיה צעד.', 'הוספת הצעדים', function (lines) { addSteps(t, lines); toast(lines.length === 1 ? 'נוסף צעד ✓' : 'נוספו ' + lines.length + ' צעדים ✓'); }));
+        } }),
+        h('button', { class: 'opt', type: 'button', text: '➕ צעד עם פרטים (למי, מתי)', onclick: function () { openSheet(editSheet(null, { parentId: t.id })); } })
+      ]));
+    }
+    return wrap;
+  }
+  /** "📌 לזכור / בקשות": רשימה קצרה בלי אחראי ותאריך. כל פריט אפשר להפוך לצעד. */
+  function memoBox(t, can) {
+    var items = (t.memo || []).map(function (i) { return { t: i.t, d: i.d ? 1 : 0 }; });
+    var wrap = h('div', { class: 'memo-box' });
+    if (!items.length && !MEMO_OPEN[t.id]) {
+      if (can && isActive(t)) wrap.appendChild(h('button', { class: 'btn secondary small-btn', type: 'button', text: '📌 לזכור / בקשות', onclick: function () {
+        MEMO_OPEN[t.id] = 1; refreshSheet();
+        var x = document.querySelector('.memo-add'); if (x) x.focus();
+      } }));
+      return wrap;
+    }
+    var save = function (list) { queue({ type: 'update', id: t.id, fields: { memo: list } }); };
+    wrap.appendChild(h('div', { class: 'sec' }, [h('span', { text: '📌 לזכור / בקשות (' + items.filter(function (i) { return !i.d; }).length + ')' })]));
+    items.forEach(function (it, i) {
+      var cb = h('input', { type: 'checkbox', 'aria-label': 'טופל' });
+      cb.checked = !!it.d;
+      cb.disabled = !can;
+      cb.addEventListener('change', function () { var l = items.slice(); l[i] = { t: it.t, d: cb.checked ? 1 : 0 }; save(l); });
+      wrap.appendChild(h('div', { class: 'memo-row' + (it.d ? ' done' : '') }, [cb, h('span', { class: 'memo-t', text: it.t }),
+        can && isActive(t) && !it.d ? h('button', { class: 'link-btn', type: 'button', text: '→ צעד', onclick: function () {
+          addSteps(t, [it.t]); var l = items.slice(); l[i] = { t: it.t, d: 1 }; save(l); toast('נוסף צעד ✓');
+        } }) : null,
+        can ? h('button', { class: 'link-btn del', type: 'button', 'aria-label': 'הסרה', text: '✕', onclick: function () { save(items.filter(function (x, k) { return k !== i; })); } }) : null]));
+    });
+    if (can) {
+      var inp = h('input', { type: 'text', class: 'memo-add', maxlength: '300', placeholder: '➕ בקשה / דבר לזכור – Enter', 'data-keep': 'memo-' + t.id, 'aria-label': 'דבר לזכור' });
+      var addNow = function () { var v = inp.value.trim(); if (!v) return; inp.value = ''; save(items.concat([{ t: v, d: 0 }])); var x = document.querySelector('.memo-add'); if (x) x.focus(); };
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addNow(); } });
+      wrap.appendChild(h('div', { class: 'step-add-row' }, [inp, h('button', { class: 'btn small-btn secondary', type: 'button', text: 'הוספה', onclick: addNow })]));
+    }
+    return wrap;
+  }
+  /** יום עבודה אחרי n ימים (בלי שבת וחג), ב-9:00. */
+  function followUpAt(days, from) {
+    var d = addDays(from && from > today() ? from : today(), days);
+    while (holyDay(d)) d = addDays(d, 1);
+    var x = dateOf(d); x.setHours(9, 0, 0, 0);
+    return x.toISOString();
+  }
+  /** "⏳ ממתין ל…": מחכים למישהו אחר (קבלן, ספק). ביום המעקב המשימה חוזרת ל"להיום" עם תזכורת "⏳ מעקב". */
+  function waitBox(t, can) {
+    if (!isActive(t)) return null;
+    if (!t.waitFor) return can ? h('div', { class: 'extras' }, h('button', { class: 'opt', type: 'button', text: '⏳ ממתין ל…', onclick: function () { openSheet(waitSheet(t.id)); } })) : null;
+    return h('div', { class: 'wait-box' }, [
+      h('div', { class: 'wait-t', text: '⏳ ממתין ל: ' + t.waitFor }),
+      t.remindAt && !t.remindSent ? h('div', { class: 'small', text: 'מעקב: ' + whenLabel(t.remindAt) }) : null,
+      can ? h('div', { class: 'actions' }, [
+        h('button', { class: 'btn small-btn ok', type: 'button', text: '✓ התקבל', onclick: function () {
+          var f = { waitFor: '' };
+          if (t.remindAt && t.remindAt > new Date().toISOString()) f.remindAt = ''; // המעקב כבר לא נחוץ
+          queue({ type: 'update', id: t.id, fields: f });
+          toast('סומן שהתקבל ✓ אפשר להמשיך לצעד הבא.');
+        } }),
+        h('button', { class: 'btn small-btn secondary', type: 'button', text: '⏰ עוד 3 ימים', onclick: function () {
+          var at = followUpAt(3, !t.remindSent ? isoDay(t.remindAt) : ''); // דחייה: 3 ימים מהמעקב שכבר נקבע (אם עוד לא עבר)
+          queue({ type: 'update', id: t.id, fields: { remindAt: at } });
+          toast('המעקב נדחה ל' + whenLabel(at));
+        } }),
+        h('button', { class: 'btn small-btn secondary', type: 'button', text: '✎', 'aria-label': 'עריכה', onclick: function () { openSheet(waitSheet(t.id)); } })
+      ]) : null
+    ]);
+  }
+  function waitSheet(id) {
+    return function (el) {
+      var t = task(id);
+      if (!t) { sheetHead(el, 'המשימה לא נמצאה'); return null; }
+      sheetHead(el, '⏳ ממתין ל…');
+      el.appendChild(h('p', { class: 'small', text: 'למי או למה מחכים (למשל "קבלן כהן – הצעת מחיר"). ביום המעקב המשימה תחזור ל"להיום" עם תזכורת.' }));
+      var inp = h('input', { type: 'text', maxlength: '80', placeholder: 'ממתין ל…', value: t.waitFor || '', 'aria-label': 'ממתין ל' });
+      el.appendChild(h('div', { class: 'field' }, inp));
+      var when = 3;
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'מתי לבדוק שוב' }),
+        optChips([[1, 'מחר'], [3, 'עוד 3 ימים'], [7, 'עוד שבוע'], [0, 'בלי תזכורת']], when, function (v) { when = v; })]));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: 'שמירה', onclick: function () {
+        var v = inp.value.trim();
+        if (!v) { toast('צריך לכתוב למה מחכים'); inp.focus(); return; }
+        var f = { waitFor: v };
+        if (when) f.remindAt = followUpAt(when);
+        queue({ type: 'update', id: id, fields: f });
+        closeSheet();
+        toast('⏳ נשמר' + (when ? '. מעקב ' + whenLabel(f.remindAt) : ''));
+      } }), h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', onclick: closeSheet })]));
+      return inp;
+    };
+  }
+  /** חלון להדבקת כמה שורות: כל שורה = פריט. */
+  function linesSheet(title, hint, okText, onDone) {
+    return function (el) {
+      sheetHead(el, title);
+      el.appendChild(h('p', { class: 'small', text: hint }));
+      var ta = h('textarea', { rows: '8', placeholder: 'שורה ראשונה\nשורה שנייה\n…', 'aria-label': title });
+      el.appendChild(h('div', { class: 'field' }, ta));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: okText, onclick: function () {
+        var lines = noteToItems(ta.value).map(function (i) { return i.t; });
+        if (!lines.length) { toast('אין שורות להוספה'); return; }
+        closeSheet();
+        onDone(lines);
+      } }), h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', onclick: closeSheet })]));
+      return ta;
+    };
+  }
+  function shareOrCopy(txt, copied) {
+    if (navigator.share && (IS_IOS || IS_ANDROID)) { navigator.share({ text: txt }).catch(function () {}); return; }
+    var done = function () { toast(copied); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt); done(); });
+    else { fallbackCopy(txt); done(); }
+  }
+
+  // ================================================================ פרויקטים
+  // פרויקט גלוי רק למי שיצר אותו, ולמי שהוא שיתף איתו. מי ששותף רואה ועורך; רק היוצר מוחק, מעביר לארכיון ומשנה שיתוף.
+  var LIGHT = { green: '🟢', yellow: '🟡', red: '🔴' };
+  var LIGHT_T = { green: 'מתקדם כמתוכנן', yellow: 'צריך תשומת לב', red: 'תקוע' };
+  var BUILD_STAGES = ['תכנון', 'היתר', 'הצעות מחיר וקבלן', 'ביצוע', 'מסירה ואכלוס'];
+  function proj(id) { if (!id) return null; for (var i = 0; i < V.projects.length; i++) if (V.projects[i].id === id) return V.projects[i]; return null; }
+  function projName(id) { var p = proj(id); return p ? p.name : ''; }
+  function myProjects() { return V.projects.filter(function (p) { return !p.archived; }).sort(byName); }
+  function projTasks(id) { return V.tasks.filter(function (t) { return t.projectId === id; }); }
+  function curStage(p) { return (p.stages || []).filter(function (s) { return !s.d; })[0] || null; }
+  function daysAgo(iso) { return iso ? Math.max(0, dayDiff(isoDay(iso), today())) : 0; }
+  /** מה הלאה בפרויקט: קודם מה שממתין לאחרים, אחר כך המשימה הקרובה. */
+  function projNextText(p) {
+    var act = projTasks(p.id).filter(isActive);
+    var w = act.filter(function (t) { return t.waitFor; })[0];
+    if (w) return '⏳ ' + w.title + ' (' + w.waitFor + ')';
+    var top = act.filter(function (t) { return !t.parentId; }).sort(autoCmp)[0];
+    if (!top) return '';
+    var si = stepInfo(top);
+    return si && si.next ? top.title + ' ▸ ' + si.next.title : top.title;
+  }
+  function projLocal(v, op, me) {
+    var find = function (id) { for (var i = 0; i < v.projects.length; i++) if (v.projects[i].id === id) return v.projects[i]; return null; };
+    if (op.type === 'projSave') {
+      var p = find(op.project.id);
+      if (!p) { p = { id: op.project.id, ownerId: me, name: '', goal: '', light: 'green', statusText: '', stuck: '', stages: [], contacts: [], links: [], mineDefault: 'show', shared: [], archived: false, createdAt: op.at }; v.projects.push(p); }
+      Object.assign(p, op.project, { updatedAt: op.at, updatedById: me, touchedAt: op.at });
+      return;
+    }
+    if (op.type === 'projShare') { var ps = find(op.id); if (ps) ps.shared = (op.shared || []).slice(); return; }
+    if (op.type === 'projArchive') { var pa = find(op.id); if (pa) pa.archived = !!op.archived; return; }
+    if (op.type === 'projLeave' || op.type === 'projDel') {
+      v.projects = v.projects.filter(function (x) { return x.id !== op.id; });
+      if (op.type === 'projDel') v.tasks.forEach(function (t) { if (t.projectId === op.id) t.projectId = ''; });
+      return;
+    }
+    if (op.type === 'projLog') { var pl = find(op.id); if (pl) pl.touchedAt = op.at; }
+  }
+  /** שמירה: רק השדות שנשלחו. ברשימות (שלבים, אנשי קשר, קישורים) נשלח גם מתי הרשימה השתנתה בפעם האחרונה. */
+  function projSave(p, fields) {
+    var base = {};
+    ['stages', 'contacts', 'links'].forEach(function (k) { if (k in fields) base[k] = p[k + 'At'] || ''; });
+    queue({ type: 'projSave', project: Object.assign({ id: p.id }, fields), base: base });
+  }
+  function openProject(id, stack) {
+    LOGS[id] = null; // היומן נטען מחדש בכל פתיחה
+    if (stack) openSheet(projSheet(id)); else { closeAll(); openSheet(projSheet(id)); }
+  }
+
+  function viewProjects(el, q) {
+    el.appendChild(h('div', { class: 'notes-top' }, [
+      h('div', { class: 'notes-h', text: '🏗️ פרויקטים' }),
+      h('div', { class: 'small', text: '🔒 פרויקט גלוי רק לכם, ולמי שתבחרו לשתף (👥 שיתוף בתוך הפרויקט). גם המנהל לא רואה פרויקט שלא שותף איתו.' }),
+      h('div', { class: 'notes-new' }, h('button', { class: 'btn small-btn', type: 'button', text: '➕ פרויקט חדש', onclick: function () { openSheet(projEditSheet(null)); } }))
+    ]));
+    if (!V.projects.length) {
+      el.appendChild(h('div', { class: 'empty' }, [h('div', { class: 'big', text: '🏗️' }), h('b', { text: 'עוד אין פרויקטים.' }), h('br'),
+        'פרויקט מרכז במקום אחד: איפה אנחנו, השלבים, המשימות והצעדים, יומן עדכונים והחלטות, אנשי קשר ומסמכים.']));
+      return;
+    }
+    var me = S.me.id, nq = norm(q);
+    var list = V.projects.filter(function (p) { return !nq || norm(p.name + ' ' + (p.goal || '') + ' ' + (p.statusText || '')).indexOf(nq) >= 0; })
+      .sort(function (a, b) { return (b.touchedAt || '').localeCompare(a.touchedAt || ''); });
+    var sect = function (title, l) {
+      if (!l.length) return;
+      el.appendChild(h('div', { class: 'sec' }, [h('span', { text: title + ' (' + l.length + ')' })]));
+      var ul = h('ul', { class: 'list proj-list' });
+      l.forEach(function (p) { ul.appendChild(projCard(p)); });
+      el.appendChild(ul);
+    };
+    sect('שלי', list.filter(function (p) { return !p.archived && p.ownerId === me; }));
+    sect('משותפים איתי', list.filter(function (p) { return !p.archived && p.ownerId !== me; }));
+    var arch = list.filter(function (p) { return p.archived; });
+    if (arch.length) {
+      var showA = !!sget('showArchProj', false);
+      el.appendChild(h('button', { class: 'future-btn', type: 'button', 'aria-expanded': showA ? 'true' : 'false', onclick: function () { sset('showArchProj', !showA); renderView(); } },
+        [h('span', { text: '🗄 ארכיון (' + arch.length + ')' }), h('span', { class: 'chev', text: showA ? '▴' : '▾' })]));
+      if (showA) { var ul = h('ul', { class: 'list proj-list' }); arch.forEach(function (p) { ul.appendChild(projCard(p)); }); el.appendChild(ul); }
+    }
+    if (!list.length) el.appendChild(h('div', { class: 'empty', text: 'לא נמצאו פרויקטים עם "' + q + '".' }));
+  }
+  function projCard(p) {
+    var me = S.me.id, act = projTasks(p.id).filter(isActive), st = curStage(p), nx = projNextText(p), ds = daysAgo(p.touchedAt);
+    var waitN = act.filter(function (t) { return t.waitFor; }).length;
+    var li = h('li', { class: 'proj-card', role: 'button', tabindex: '0', 'data-id': p.id, onclick: function () { openProject(p.id, true); },
+      onkeydown: function (e) { if (e.key === 'Enter') openProject(p.id, true); } }, [
+      h('div', { class: 'pc-title' }, [h('span', { class: 'pc-light', title: LIGHT_T[p.light] || '', text: LIGHT[p.light] || '🟢' }), p.name]),
+      st ? h('div', { class: 'pc-line', text: '📍 שלב: ' + st.t + (st.due ? ' · יעד ' + shortDate(st.due) : '') }) : null,
+      nx ? h('div', { class: 'pc-line', text: '▸ הבא: ' + nx }) : null,
+      h('div', { class: 'meta' }, [
+        chip(act.length ? act.length + ' פתוחות' : 'אין משימות פתוחות', ''),
+        waitN ? chip('⏳ ' + waitN + ' ממתינים', 'pend') : null,
+        p.ownerId !== me ? chip('👥 של ' + firstName(uname(p.ownerId)), 'shared') : (p.shared || []).length ? chip('👥 עם ' + namesShort(p.shared, 2), 'shared') : null,
+        chip('עודכן ' + (ds === 0 ? 'היום' : 'לפני ' + daysWord(ds)), ds >= 14 ? 'late' : '')
+      ])
+    ]);
+    return li;
+  }
+
+  var LOGS = {}; // יומן לכל פרויקט: {items, err} – נטען כשפותחים את הפרויקט
+  function loadLog(id) {
+    if (LOGS[id] && (LOGS[id].items || LOGS[id].loading)) return;
+    LOGS[id] = { loading: true };
+    api('projLog', { projectId: id }).then(function (r) {
+      LOGS[id] = r.ok ? { items: r.items } : { err: errText(r) };
+      refreshSheet();
+    });
+  }
+  function projSheet(id) {
+    var fn = live(function (el) {
+      var p = proj(id);
+      if (!p) { sheetHead(el, 'הפרויקט לא נמצא'); el.appendChild(h('p', { text: 'ייתכן שנמחק, או שהשיתוף שלו הוסר.' })); return; }
+      loadLog(id);
+      var me = S.me.id, owner = p.ownerId === me;
+      sheetHead(el, '🏗️ ' + p.name);
+      if (p.goal) el.appendChild(h('div', { class: 'proj-goal', text: '🎯 ' + p.goal }));
+      el.appendChild(h('div', { class: 'small proj-who', text: owner ? ((p.shared || []).length ? '👥 משותף עם ' + andList(p.shared) : '🔒 רק את/ה רואה את הפרויקט') : '👥 הפרויקט של ' + uname(p.ownerId) + ((p.shared || []).length > 1 ? ' · משותף גם עם ' + andList(p.shared.filter(function (u) { return u !== me; })) : '') }));
+      if (p.archived) el.appendChild(h('div', { class: 'msg', text: '🗄 הפרויקט בארכיון.' }));
+
+      // 1. תמונת מצב
+      var stBox = h('div', { class: 'proj-status light-' + (p.light || 'green') }, [
+        h('div', { class: 'ps-head' }, [h('b', { text: 'תמונת מצב' }), h('button', { class: 'link-btn', type: 'button', text: '✎ עדכון', onclick: function () { openSheet(projEditSheet(id)); } })]),
+        optChips([['green', '🟢 מתקדם'], ['yellow', '🟡 תשומת לב'], ['red', '🔴 תקוע']], p.light || 'green', function (v) { if (v !== p.light) projSave(p, { light: v }); }),
+        h('div', { class: 'ps-k', text: '📍 איפה אנחנו' }), h('div', { class: 'ps-v' + (p.statusText ? '' : ' empty-v'), text: p.statusText || 'עוד לא נכתב. לוחצים "✎ עדכון".' }),
+        p.stuck ? h('div', { class: 'ps-k', text: '⚠️ מה תקוע' }) : null, p.stuck ? h('div', { class: 'ps-v', text: p.stuck }) : null,
+        h('div', { class: 'small', text: 'עודכן ' + (daysAgo(p.touchedAt) === 0 ? 'היום' : 'לפני ' + daysWord(daysAgo(p.touchedAt))) + (p.updatedById ? ' · ' + uname(p.updatedById) : '') })
+      ]);
+      el.appendChild(stBox);
+      el.appendChild(h('div', { class: 'actions' }, [
+        h('button', { class: 'btn', type: 'button', text: '➕ משימה לפרויקט', onclick: function () { openSheet(editSheet(null, { projectId: id })); } }),
+        h('button', { class: 'btn secondary', type: 'button', text: '📤 דוח מצב', onclick: function () { shareOrCopy(projReport(p), 'הדוח הועתק. אפשר להדביק אותו בוואטסאפ או במייל.'); } }),
+        owner ? h('button', { class: 'btn secondary', type: 'button', text: '👥 שיתוף', onclick: function () {
+          openSheet(noteShareSheet(p.shared || [], function (ids) {
+            queue({ type: 'projShare', id: id, shared: ids });
+            closeSheet();
+            toast(ids.length ? 'הפרויקט משותף עם ' + andList(ids) + ' ✓' : 'הפרויקט פרטי ✓');
+          }, '👥 שיתוף הפרויקט', 'מי שתבחרו יראה את הפרויקט אצלו ב"🏗️ פרויקטים", יוכל לעדכן את המצב, השלבים והיומן ולהוסיף משימות, ויקבל התראה. רק אתם יכולים למחוק את הפרויקט או לשנות את השיתוף.'));
+        } }) : null
+      ]));
+
+      // 2. הצעדים הבאים: קודם מה שממתין לאחרים
+      var all = projTasks(id), act = all.filter(isActive);
+      var inParent = function (t) { var pr = t.parentId ? task(t.parentId) : null; return !!pr && isActive(pr) && pr.projectId === id; };
+      var waiting = act.filter(function (t) { return t.waitFor; });
+      var rest = act.filter(function (t) { return !t.waitFor && !inParent(t); }).sort(autoCmp);
+      el.appendChild(h('div', { class: 'sec' }, [h('span', { text: '▸ הצעדים הבאים (' + act.length + ')' })]));
+      if (!act.length) el.appendChild(h('div', { class: 'small empty-v', text: 'אין משימות פתוחות בפרויקט. לוחצים "➕ משימה לפרויקט".' }));
+      if (waiting.length) {
+        el.appendChild(h('div', { class: 'grp-h', text: '⏳ ממתינים לאחרים (' + waiting.length + ')' }));
+        var wl = h('ul', { class: 'list' }); waiting.forEach(function (t) { wl.appendChild(card(t, 'proj', false)); }); el.appendChild(wl);
+      }
+      if (rest.length) { var rl = h('ul', { class: 'list' }); rest.forEach(function (t) { rl.appendChild(card(t, 'proj', false)); }); el.appendChild(rl); }
+      var doneL = all.filter(function (t) { return t.status === 'done' && !t.parentId; }).sort(function (a, b) { return (b.doneAt || '').localeCompare(a.doneAt || ''); });
+      if (doneL.length) {
+        var dk = 'projDone.' + id, showD = !!sget(dk, false);
+        el.appendChild(h('button', { class: 'future-btn', type: 'button', onclick: function () { sset(dk, !showD); refreshSheet(); } },
+          [h('span', { text: '✓ בוצעו (' + doneL.length + ')' }), h('span', { class: 'chev', text: showD ? '▴' : '▾' })]));
+        if (showD) { var dl = h('ul', { class: 'list' }); doneL.forEach(function (t) { dl.appendChild(card(t, 'proj', false)); }); el.appendChild(dl); }
+      }
+
+      // 3. שלבים
+      el.appendChild(h('div', { class: 'sec' }, [h('span', { text: '📍 שלבים' }), h('button', { class: 'link-btn', type: 'button', text: '✎ עריכה', onclick: function () { openSheet(stagesSheet(id)); } })]));
+      var stages = p.stages || [];
+      if (!stages.length) {
+        el.appendChild(h('div', { class: 'extras' }, [
+          h('button', { class: 'opt', type: 'button', text: '🏗️ תבנית בינוי (' + BUILD_STAGES.length + ' שלבים)', onclick: function () { projSave(p, { stages: BUILD_STAGES.map(function (s) { return { t: s, due: '', d: 0 }; }) }); } }),
+          h('button', { class: 'opt', type: 'button', text: '✎ שלבים משלי', onclick: function () { openSheet(stagesSheet(id)); } })
+        ]));
+      } else {
+        var cur = curStage(p);
+        var sl = h('ul', { class: 'stages' });
+        stages.forEach(function (s, i) {
+          var cb = h('input', { type: 'checkbox', 'aria-label': s.t });
+          cb.checked = !!s.d;
+          cb.addEventListener('change', function () { var l = stages.map(function (x) { return { t: x.t, due: x.due || '', d: x.d ? 1 : 0 }; }); l[i].d = cb.checked ? 1 : 0; projSave(p, { stages: l }); });
+          sl.appendChild(h('li', { class: 'stage' + (s.d ? ' done' : '') + (s === cur ? ' cur' : '') }, [cb, h('span', { class: 'st-t', text: (s === cur ? '▶ ' : '') + s.t }),
+            s.due ? h('span', { class: 'st-due' + (!s.d && s.due < today() ? ' late' : ''), text: 'יעד ' + shortDate(s.due) + ' · ' + hebDate(dateOf(s.due).toISOString()) }) : null]));
+        });
+        el.appendChild(sl);
+      }
+
+      // 4. יומן
+      el.appendChild(logBox(p));
+
+      // 5. אנשי קשר
+      el.appendChild(h('div', { class: 'sec' }, [h('span', { text: '👤 אנשי קשר' + ((p.contacts || []).length ? ' (' + p.contacts.length + ')' : '') }), h('button', { class: 'link-btn', type: 'button', text: '✎ עריכה', onclick: function () { openSheet(projListSheet(id, 'contacts')); } })]));
+      if ((p.contacts || []).length) el.appendChild(contactsView(p.contacts));
+      else el.appendChild(h('div', { class: 'small empty-v', text: 'אדריכל, קבלן, מהנדס, ספקים… לוחצים "✎ עריכה".' }));
+
+      // 6. מסמכים (קישורים)
+      el.appendChild(h('div', { class: 'sec' }, [h('span', { text: '🔗 מסמכים (קישורים)' }), h('button', { class: 'link-btn', type: 'button', text: '✎ עריכה', onclick: function () { openSheet(projListSheet(id, 'links')); } })]));
+      if ((p.links || []).length) {
+        var lk = h('div', { class: 'links' });
+        p.links.forEach(function (l) { lk.appendChild(h('a', { class: 'proj-link', href: l.url, target: '_blank', rel: 'noopener', text: '🔗 ' + (l.t || l.url) })); });
+        el.appendChild(lk);
+      } else el.appendChild(h('div', { class: 'small empty-v', text: 'קישור לתיקייה ב-Drive, לתוכניות, להצעות מחיר. קבצים מצרפים למשימה עצמה.' }));
+
+      // 7. הגדרה: משימות הפרויקט ב"שלי"
+      el.appendChild(h('div', { class: 'field proj-mine' }, [h('span', { class: 'lbl', text: 'משימות חדשות של הפרויקט שאני אחראי/ת עליהן' }),
+        optChips([['show', '👁 להציג ב"שלי"'], ['hide', 'רק בדף הפרויקט']], p.mineDefault || 'show', function (v) { if (v !== p.mineDefault) projSave(p, { mineDefault: v }); }),
+        h('div', { class: 'small', text: 'משימה שמוסתרת מ"שלי" קופצת בכל זאת ל"להיום" ביום התזכורת שלה. אפשר לשנות לכל משימה בעריכה.' })]));
+
+      // 8. ארכיון / מחיקה / יציאה
+      if (owner) {
+        el.appendChild(h('button', { class: 'danger-link', type: 'button', text: p.archived ? '🗄 החזרה מהארכיון' : '🗄 העברה לארכיון (הפרויקט הסתיים)', onclick: function () {
+          queue({ type: 'projArchive', id: id, archived: !p.archived }); toast(p.archived ? 'הפרויקט חזר לרשימה' : 'הפרויקט עבר לארכיון');
+        } }));
+        el.appendChild(h('button', { class: 'danger-link', type: 'button', text: 'מחיקת הפרויקט', onclick: function () {
+          if (!window.confirm('למחוק את הפרויקט "' + p.name + '"?\nהיומן, השלבים ואנשי הקשר יימחקו' + ((p.shared || []).length ? ', גם אצל מי ששותף' : '') + '. המשימות נשארות, בלי פרויקט.')) return;
+          queue({ type: 'projDel', id: id }); closeSheet(); toast('הפרויקט נמחק');
+        } }));
+      } else {
+        el.appendChild(h('button', { class: 'danger-link', type: 'button', text: 'הסרה מהפרויקטים שלי', onclick: function () {
+          if (!window.confirm('להסיר את "' + p.name + '" מהרשימה שלך? הוא נשאר אצל ' + uname(p.ownerId) + '.')) return;
+          queue({ type: 'projLeave', id: id }); closeSheet(); toast('הפרויקט הוסר מהרשימה שלך');
+        } }));
+      }
+    });
+    fn.projId = id;
+    return fn;
+  }
+  function logBox(p) {
+    var wrap = h('div', { class: 'log-box' }), L = LOGS[p.id] || {}, onlyDec = !!sget('logDec', false);
+    wrap.appendChild(h('div', { class: 'sec' }, [h('span', { text: '📒 יומן הפרויקט' }),
+      h('button', { class: 'link-btn' + (onlyDec ? ' on' : ''), type: 'button', text: onlyDec ? '⚖ רק החלטות ✓' : '⚖ רק החלטות', onclick: function () { sset('logDec', !onlyDec); refreshSheet(); } })]));
+    var ta = h('textarea', { class: 'log-add', rows: '2', maxlength: '10000', placeholder: 'עדכון, שיחה, החלטה…', 'data-keep': 'log-' + p.id, 'aria-label': 'רשומה ביומן' });
+    var dec = h('input', { type: 'checkbox', id: 'log-dec' });
+    var add1 = function () {
+      var v = ta.value.trim();
+      if (!v) { toast('צריך לכתוב משהו'); ta.focus(); return; }
+      postLog(p.id, v, dec.checked);
+      ta.value = '';
+      toast(dec.checked ? '⚖ ההחלטה נשמרה ביומן' : 'נשמר ביומן ✓');
+    };
+    wrap.appendChild(h('div', { class: 'field' }, [ta,
+      h('div', { class: 'log-tools' }, [h('label', { class: 'check-row', 'for': 'log-dec' }, [dec, h('span', { text: '⚖ זו החלטה' })]),
+        h('button', { class: 'btn small-btn', type: 'button', text: 'שמירה ביומן', onclick: add1 })]),
+      h('button', { class: 'link-btn', type: 'button', text: '📋 סיכום פגישה → משימות', onclick: function () { openSheet(meetingSheet(p.id)); } })]));
+    if (L.loading) wrap.appendChild(h('div', { class: 'small', text: 'טוען את היומן…' }));
+    else if (L.err) wrap.appendChild(h('div', { class: 'msg bad', text: L.err }));
+    else {
+      var items = (L.items || []).filter(function (x) { return !onlyDec || x.decision; });
+      if (!items.length) wrap.appendChild(h('div', { class: 'small empty-v', text: onlyDec ? 'אין עדיין החלטות ביומן.' : 'היומן ריק. כאן רושמים עדכונים, סיכומי שיחות והחלטות – עם תאריך ושם.' }));
+      items.forEach(function (x) {
+        var mine = x.userId === S.me.id || p.ownerId === S.me.id;
+        wrap.appendChild(h('div', { class: 'log-item' + (x.decision ? ' dec' : '') }, [
+          h('div', { class: 'log-h' }, [h('span', { text: (x.decision ? '⚖ ' : '') + uname(x.userId) + ' · ' + noteWhen(x.at) + (isoDay(x.at) !== today() ? ' (' + hebDate(x.at) + ')' : '') }),
+            mine ? h('span', { class: 'log-acts' }, [
+              h('button', { class: 'link-btn', type: 'button', text: x.decision ? 'לא החלטה' : '⚖ החלטה', onclick: function () { x.decision = !x.decision; queue({ type: 'projLogDec', id: x.id, decision: x.decision }); refreshSheet(); } }),
+              h('button', { class: 'link-btn del', type: 'button', text: 'מחיקה', onclick: function () {
+                if (!window.confirm('למחוק את הרשומה מהיומן?')) return;
+                L.items = L.items.filter(function (y) { return y !== x; }); queue({ type: 'projLogDel', id: x.id }); refreshSheet();
+              } })]) : null]),
+          h('div', { class: 'log-t', text: x.text })
+        ]));
+      });
+    }
+    return wrap;
+  }
+  function postLog(pid, text, decision) {
+    var lid = rid(), L = LOGS[pid];
+    if (L && L.items) L.items.unshift({ id: lid, userId: S.me.id, at: new Date().toISOString(), text: text, decision: !!decision });
+    queue({ type: 'projLog', id: pid, lid: lid, text: text, decision: !!decision });
+  }
+  /** סיכום פגישה: נשמר ביומן, והשורות שמסמנים הופכות למשימות בפרויקט. */
+  function meetingSheet(pid) {
+    var st = { lines: null };
+    return live(function (el) {
+      var p = proj(pid);
+      if (!p) { sheetHead(el, 'הפרויקט לא נמצא'); return null; }
+      sheetHead(el, '📋 סיכום פגישה');
+      if (!st.lines) {
+        el.appendChild(h('p', { class: 'small', text: 'מדביקים או כותבים את הסיכום. בשלב הבא מסמנים אילו שורות הן משימות.' }));
+        var ta = h('textarea', { rows: '9', maxlength: '10000', placeholder: 'סיכום הפגישה…', 'aria-label': 'סיכום הפגישה' });
+        if (st.text) ta.value = st.text;
+        el.appendChild(h('div', { class: 'field' }, ta));
+        el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: 'המשך: בחירת משימות', onclick: function () {
+          if (!ta.value.trim()) { toast('הסיכום ריק'); return; }
+          st.text = ta.value.trim();
+          st.lines = noteToItems(st.text).map(function (i) { return { t: i.t.slice(0, 200), on: false }; });
+          refreshSheet();
+        } })]));
+        return ta;
+      }
+      el.appendChild(h('p', { class: 'small', text: 'מסמנים את השורות שהן משימות (הן ייכנסו לפרויקט, אצלך – ואפשר להעביר אחר כך). הסיכום כולו נשמר ביומן.' }));
+      var box = h('div', { class: 'multi-list' });
+      st.lines.forEach(function (l, i) {
+        var cb = h('input', { type: 'checkbox', id: 'ml-' + i });
+        cb.checked = l.on;
+        cb.addEventListener('change', function () { l.on = cb.checked; btnOk.textContent = okText(); });
+        box.appendChild(h('label', { class: 'check-row', 'for': 'ml-' + i }, [cb, h('span', { text: l.t })]));
+      });
+      el.appendChild(h('div', { class: 'multi-box' }, box));
+      var okText = function () { var n = st.lines.filter(function (l) { return l.on; }).length; return 'שמירה ביומן' + (n ? ' + ' + (n === 1 ? 'משימה אחת' : n + ' משימות') : ''); };
+      var btnOk = h('button', { class: 'btn', type: 'button', text: okText(), onclick: function () {
+        postLog(pid, '📋 סיכום פגישה\n' + st.text, false);
+        var picked = st.lines.filter(function (l) { return l.on; });
+        picked.forEach(function (l) { queue({ type: 'create', task: { id: rid(), title: l.t, projectId: pid, assigneeId: S.me.id, hideMine: p.mineDefault === 'hide' } }); });
+        closeSheet();
+        toast('הסיכום נשמר ביומן' + (picked.length ? ' ונוספו ' + picked.length + ' משימות ✓' : ' ✓'));
+      } });
+      el.appendChild(h('div', { class: 'actions' }, [btnOk, h('button', { class: 'btn secondary', type: 'button', text: '→ חזרה לעריכה', onclick: function () { st.lines = null; refreshSheet(); } })]));
+      return null;
+    });
+  }
+  /** דוח מצב כטקסט (לוואטסאפ / מייל). */
+  function projReport(p) {
+    var td = today(), out = ['🏗️ ' + p.name + ' – דוח מצב', '📅 ' + hebDate(new Date().toISOString()) + ' · ' + shortDate(td) + '.' + td.slice(0, 4), ''];
+    out.push((LIGHT[p.light] || '🟢') + ' ' + (LIGHT_T[p.light] || LIGHT_T.green));
+    if (p.goal) out.push('🎯 מטרה: ' + p.goal);
+    if (p.statusText) out.push('📍 איפה אנחנו: ' + p.statusText);
+    if (p.stuck) out.push('⚠️ מה תקוע: ' + p.stuck);
+    var cur = curStage(p);
+    if ((p.stages || []).length) {
+      out.push('', 'שלבים:');
+      p.stages.forEach(function (s) { out.push((s.d ? '✅ ' : s === cur ? '▶️ ' : '⬜ ') + s.t + (s.due ? ' (יעד ' + shortDate(s.due) + ')' : '')); });
+    }
+    var act = projTasks(p.id).filter(isActive);
+    var waiting = act.filter(function (t) { return t.waitFor; });
+    var next = act.filter(function (t) { return !t.waitFor && !t.parentId; }).sort(autoCmp).slice(0, 10);
+    if (next.length) {
+      out.push('', 'הצעדים הבאים:');
+      next.forEach(function (t) { var d = taskDay(t), si = stepInfo(t); out.push('• ' + t.title + ' – ' + firstName(uname(t.assigneeId)) + (d ? ', ' + shortDate(d) : '') + (si ? ' (' + si.done + '/' + si.n + (si.next ? ', הבא: ' + si.next.title : '') + ')' : '')); });
+    }
+    if (waiting.length) { out.push('', 'ממתינים לאחרים:'); waiting.forEach(function (t) { out.push('⏳ ' + t.title + ' – ' + t.waitFor); }); }
+    var dec = ((LOGS[p.id] || {}).items || []).filter(function (x) { return x.decision; }).slice(0, 5);
+    if (dec.length) { out.push('', 'החלטות אחרונות:'); dec.forEach(function (x) { out.push('⚖ ' + shortDate(isoDay(x.at)) + ': ' + x.text.split('\n')[0].slice(0, 200)); }); }
+    return out.join('\n');
+  }
+  /** יצירה / עדכון: שם, מטרה, רמזור, איפה אנחנו, מה תקוע. */
+  function projEditSheet(id) {
+    return function (el) {
+      var p = id ? proj(id) : null;
+      if (id && !p) { sheetHead(el, 'הפרויקט לא נמצא'); return null; }
+      sheetHead(el, p ? '✎ תמונת מצב' : '🏗️ פרויקט חדש');
+      var name = h('input', { type: 'text', maxlength: '80', placeholder: 'שם הפרויקט (למשל: בינוי פנימייה)', value: p ? p.name : '', 'aria-label': 'שם הפרויקט' });
+      var goal = h('input', { type: 'text', maxlength: '300', placeholder: 'מטרה במשפט אחד (לא חובה)', value: p ? p.goal || '' : '', 'aria-label': 'מטרה' });
+      var light = p ? p.light || 'green' : 'green';
+      var stx = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'איפה אנחנו עכשיו?', 'aria-label': 'איפה אנחנו' }); stx.value = p ? p.statusText || '' : '';
+      var stuck = h('textarea', { rows: '2', maxlength: '1000', placeholder: 'מה תקוע / מה מעכב? (לא חובה)', 'aria-label': 'מה תקוע' }); stuck.value = p ? p.stuck || '' : '';
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'שם' }), name]));
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: '🎯 מטרה' }), goal]));
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'רמזור' }), optChips([['green', '🟢 מתקדם'], ['yellow', '🟡 תשומת לב'], ['red', '🔴 תקוע']], light, function (v) { light = v; })]));
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: '📍 איפה אנחנו' }), stx]));
+      el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: '⚠️ מה תקוע' }), stuck]));
+      var tpl = 'none';
+      if (!p) el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'שלבים' }), optChips([['none', 'אוסיף בעצמי'], ['build', '🏗️ תבנית בינוי']], tpl, function (v) { tpl = v; }),
+        h('div', { class: 'small', text: 'תבנית בינוי: ' + BUILD_STAGES.join(' ← ') })]));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn block', type: 'button', text: p ? 'שמירה' : 'יצירת הפרויקט', onclick: function () {
+        var n = name.value.trim();
+        if (!n) { toast('צריך לתת שם לפרויקט'); name.focus(); return; }
+        var f = { name: n, goal: goal.value.trim(), light: light, statusText: stx.value.trim(), stuck: stuck.value.trim() };
+        if (p) {
+          var ch = {};
+          Object.keys(f).forEach(function (k) { if ((p[k] || '') !== f[k]) ch[k] = f[k]; });
+          if (Object.keys(ch).length) projSave(p, ch);
+          closeSheet();
+          toast('נשמר ✓');
+          return;
+        }
+        var nid = 'p' + rid();
+        if (tpl === 'build') f.stages = BUILD_STAGES.map(function (s) { return { t: s, due: '', d: 0 }; });
+        queue({ type: 'projSave', project: Object.assign({ id: nid }, f), base: {} });
+        if (S.tab !== 'projects') { S.prevTab = S.tab; S.tab = 'projects'; sset('tab', S.tab); render(); }
+        replaceSheet(projSheet(nid));
+        toast('הפרויקט נוצר ✓');
+      } })]));
+      return p ? stx : name;
+    };
+  }
+  /** עריכת שלבים: שם ותאריך יעד לכל שלב. */
+  function stagesSheet(id) {
+    return function (el) {
+      var p = proj(id);
+      if (!p) { sheetHead(el, 'הפרויקט לא נמצא'); return null; }
+      sheetHead(el, '📍 שלבים');
+      var rows = (p.stages || []).map(function (s) { return { t: s.t, due: s.due || '', d: s.d ? 1 : 0 }; });
+      var list = h('div', { class: 'edit-rows' });
+      var draw = function () {
+        list.textContent = '';
+        rows.forEach(function (r, i) {
+          var t = h('input', { type: 'text', maxlength: '120', value: r.t, placeholder: 'שם השלב', 'aria-label': 'שם השלב' });
+          t.addEventListener('input', function () { r.t = t.value; });
+          var d = h('input', { type: 'date', value: r.due, 'aria-label': 'תאריך יעד' });
+          d.addEventListener('change', function () { r.due = d.value; });
+          list.appendChild(h('div', { class: 'edit-row' }, [t, d,
+            i > 0 ? h('button', { class: 'mv', type: 'button', 'aria-label': 'למעלה', text: '▲', onclick: function () { var x = rows[i - 1]; rows[i - 1] = r; rows[i] = x; draw(); } }) : null,
+            h('button', { class: 'link-btn del', type: 'button', 'aria-label': 'הסרה', text: '✕', onclick: function () { rows.splice(i, 1); draw(); } })]));
+        });
+      };
+      draw();
+      el.appendChild(list);
+      el.appendChild(h('div', { class: 'extras' }, [
+        h('button', { class: 'opt', type: 'button', text: '➕ שלב', onclick: function () { rows.push({ t: '', due: '', d: 0 }); draw(); var x = list.querySelectorAll('input[type=text]'); if (x.length) x[x.length - 1].focus(); } }),
+        !rows.length ? h('button', { class: 'opt', type: 'button', text: '🏗️ תבנית בינוי', onclick: function () { rows = BUILD_STAGES.map(function (s) { return { t: s, due: '', d: 0 }; }); draw(); } }) : null
+      ]));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: 'שמירה', onclick: function () {
+        projSave(p, { stages: rows.filter(function (r) { return r.t.trim(); }).map(function (r) { return { t: r.t.trim(), due: r.due, d: r.d }; }) });
+        closeSheet(); toast('השלבים נשמרו ✓');
+      } }), h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', onclick: closeSheet })]));
+      return null;
+    };
+  }
+  /** אנשי קשר (שם, תפקיד, טלפון – עד 20) או קישורים (שם, כתובת – עד 20). */
+  function projListSheet(id, kind) {
+    return function (el) {
+      var p = proj(id);
+      if (!p) { sheetHead(el, 'הפרויקט לא נמצא'); return null; }
+      var isC = kind === 'contacts';
+      sheetHead(el, isC ? '👤 אנשי קשר בפרויקט' : '🔗 מסמכים (קישורים)');
+      if (!isC) el.appendChild(h('p', { class: 'small', text: 'מעתיקים קישור (למשל לתיקייה ב-Google Drive) ומדביקים כאן. רק כתובות שמתחילות ב-https.' }));
+      var rows = (p[kind] || []).map(function (x) { return Object.assign({}, x); });
+      var list = h('div', { class: 'edit-rows' });
+      var draw = function () {
+        list.textContent = '';
+        rows.forEach(function (r, i) {
+          var inp = function (k, ph, type, max) {
+            var x = h('input', { type: type || 'text', maxlength: String(max), value: r[k] || '', placeholder: ph, 'aria-label': ph });
+            if (type === 'tel' || type === 'url') x.setAttribute('dir', 'ltr');
+            x.addEventListener('input', function () { r[k] = x.value; });
+            return x;
+          };
+          list.appendChild(h('div', { class: 'edit-row' + (isC ? ' c3' : '') }, isC
+            ? [inp('name', 'שם', 'text', 60), inp('role', 'תפקיד', 'text', 40), inp('phone', 'טלפון', 'tel', 20)]
+            : [inp('t', 'שם (למשל: תיקיית הפרויקט)', 'text', 80), inp('url', 'https://…', 'url', 500)]).appendChild(
+            h('button', { class: 'link-btn del', type: 'button', 'aria-label': 'הסרה', text: '✕', onclick: function () { rows.splice(i, 1); draw(); } })).parentNode);
+        });
+      };
+      draw();
+      el.appendChild(list);
+      el.appendChild(h('div', { class: 'extras' }, h('button', { class: 'opt', type: 'button', text: isC ? '➕ איש קשר' : '➕ קישור', onclick: function () {
+        if (rows.length >= 20) { toast('אפשר עד 20'); return; }
+        rows.push(isC ? { name: '', role: '', phone: '' } : { t: '', url: '' }); draw();
+        var x = list.querySelectorAll('input'); if (x.length) x[x.length - (isC ? 3 : 2)].focus();
+      } })));
+      el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', text: 'שמירה', onclick: function () {
+        var out = [];
+        for (var i = 0; i < rows.length; i++) {
+          var r = rows[i];
+          if (isC) {
+            if (!String(r.name || '').trim() && !String(r.phone || '').trim()) continue;
+            if (String(r.phone || '').replace(/\D/g, '').length < 3) { toast('לכל איש קשר צריך מספר טלפון'); return; }
+            out.push({ name: String(r.name || '').trim(), role: String(r.role || '').trim(), phone: String(r.phone).trim() });
+          } else {
+            var u = String(r.url || '').trim();
+            if (!u && !String(r.t || '').trim()) continue;
+            if (!/^https?:\/\/\S+$/i.test(u)) { toast('הקישור צריך להתחיל ב-https://'); return; }
+            out.push({ t: String(r.t || '').trim(), url: u });
+          }
+        }
+        var f = {}; f[kind] = out;
+        projSave(p, f);
+        closeSheet(); toast('נשמר ✓');
+      } }), h('button', { class: 'btn secondary', type: 'button', text: 'ביטול', onclick: closeSheet })]));
+      return null;
+    };
+  }
+
   // ================================================================ חלונות
   // כל חלון: {b: הפונקציה שבונה אותו, node: התוכן שנבנה, y: מיקום הגלילה}.
   // חלון שמתחת לחלון אחר נשמר כמו שהוא (עם מה שהוקלד בו), ולא נבנה מחדש כשחוזרים אליו.
@@ -2169,8 +2859,10 @@
       markSeen(id);
       var me = S.me.id, mgr = isMgr();
       var isCreator = t.createdById === me, isAssignee = t.assigneeId === me;
-      var canEdit = mgr || isCreator || manages(t.assigneeId);
-      sheetHead(el, t.title);
+      var par = t.parentId ? task(t.parentId) : null;
+      var parOwner = !!par && (par.assigneeId === me || par.createdById === me || par.assignedById === me); // מנהל/ת את המשימה הראשית
+      var canEdit = mgr || isCreator || manages(t.assigneeId) || giverOf(t) === me || parOwner;
+      sheetHead(el, (stepsOf(t.id).length ? '📦 ' : '') + t.title);
       // נפתח מהתראה: מה בדיוק התעדכן
       if (note && note.title) el.appendChild(h('div', { class: 'notif-note', text: '🔔 ' + note.title + (note.body ? ' – ' + note.body : '') }));
       if (note && note.kind === 'comment' && !scrolled) { // תגובה / הקפצה / קובץ: גוללים ישר לתגובות
@@ -2199,6 +2891,18 @@
       el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: 'אחראי: ' }), isAssignee ? 'אני' : uname(t.assigneeId)]));
       el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: 'נוצרה: ' }),
         fullDate(t.createdAt) + ' (' + hebDate(t.createdAt) + ')' + (isCreator ? '' : ' · ע״י ' + uname(t.createdById))]));
+      if (t.assignedById && t.assignedById !== t.createdById && t.assignedById !== t.assigneeId) {
+        el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: 'נתן/ה: ' }), t.assignedById === me ? 'אני' : uname(t.assignedById)]));
+      }
+      if (t.parentId && (par || t.parentTitle)) {
+        el.appendChild(h('div', { class: 'info part-of' }, [h('span', { class: 'k', text: '📦 חלק מ: ' }),
+          par ? h('button', { class: 'link-btn', type: 'button', text: par.title, onclick: function () { openSheet(taskSheet(par.id)); } }) : t.parentTitle]));
+      }
+      if (t.projectId && proj(t.projectId)) {
+        el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: '🏗️ פרויקט: ' }),
+          h('button', { class: 'link-btn', type: 'button', text: projName(t.projectId), onclick: function () { openProject(t.projectId, true); } })]));
+      }
+      if (t.hideMine && isActive(t)) el.appendChild(h('div', { class: 'info small', text: '👁 מוסתרת מ"שלי" – מופיעה בדף הפרויקט, וביום התזכורת קופצת ל"להיום".' }));
       if (t.remindAt && isActive(t)) {
         el.appendChild(h('div', { class: 'info' }, [h('span', { class: 'k', text: '⏰ תזכורת: ' }), whenLabel(t.remindAt) + (t.remindSent ? ' (נשלחה)' : '')]));
       }
@@ -2211,6 +2915,7 @@
       if (t.note) el.appendChild(h('div', { class: 'note-box', text: t.note }));
       if (t.contacts && t.contacts.length) el.appendChild(contactsView(t.contacts));
       if (V.pending[t.id]) el.appendChild(h('div', { class: 'msg bad', text: '⏳ השינוי האחרון עוד לא נשמר בשרת. הוא שמור בטלפון ויישלח כשיהיה חיבור.' }));
+      add(el, waitBox(t, isAssignee || canEdit));
 
       // פעולות
       var acts = h('div', { class: 'actions' });
@@ -2223,7 +2928,7 @@
         if (isAssignee && !taskDay(t) && myOpen().list.length > 1 && myOpen().groups[prOf(t)][0] && myOpen().groups[prOf(t)][0].id !== id) {
           btn('secondary', '⬆ לראש הרשימה', function () { moveToTop(id); closeSheet(); toast('הועברה לראש הקבוצה'); });
         }
-        if (isAssignee && !isCreator) btn('secondary', '↩ החזרה למי שנתן', function () { openSheet(reasonSheet(id, 'return')); });
+        if (isAssignee && giverOf(t) !== me) btn('secondary', '↩ החזרה למי שנתן', function () { openSheet(reasonSheet(id, 'return')); });
       } else if (t.status === 'done') {
         btn('secondary', 'החזרה לפתוחות', function () { queue({ type: 'reopen', id: id }); toast('המשימה חזרה לפתוחות'); });
       } else if (t.status === 'cancelled' && canEdit) {
@@ -2247,6 +2952,11 @@
       }
       el.appendChild(acts);
 
+      // משימה מורכבת: צעדים ו"לזכור" (רק במשימה ראשית, לא בצעד)
+      if (!t.parentId && !t.seriesId) {
+        el.appendChild(stepsBox(t, isAssignee || canEdit || (t.projectId && !!proj(t.projectId))));
+        el.appendChild(memoBox(t, isAssignee || canEdit));
+      }
       el.appendChild(filesBox(t));
       el.appendChild(commentsBox(t));
 
@@ -2826,9 +3536,13 @@
       var t = id ? task(id) : null;
       if (id && !t) { sheetHead(el, 'המשימה לא נמצאה'); return; }
       preset = preset || {};
+      // צעד במשימה מורכבת: נפתח מתוך המשימה הראשית ("➕ צעד עם פרטים")
+      var parent = preset.parentId ? task(preset.parentId) : (t && t.parentId ? task(t.parentId) : null);
+      var isStep = !!(preset.parentId || (t && t.parentId));
       var st = { priority: t ? t.priority : 'normal', dueDate: t ? (t.dueDate || '') : '', files: (preset.files || []).slice(), source: preset.source || '' };
       st.contacts = ((t ? t.contacts : preset.contacts) || []).slice(0, MAX_CONTACTS).map(function (c) { return { name: c.name || '', phone: c.phone || '' }; });
-      sheetHead(el, t ? 'עריכת משימה' : 'משימה חדשה');
+      sheetHead(el, t ? 'עריכת משימה' : isStep ? 'צעד חדש' : 'משימה חדשה');
+      if (parent) el.appendChild(h('div', { class: 'info part-of' }, [h('span', { class: 'k', text: '📦 חלק מ: ' }), parent.title]));
 
       // שם המשימה: תיבה שגדלה עם הטקסט (Enter = שמירה). הדבקה של כמה שורות: הראשונה לשם, השאר להערה.
       var title = h('textarea', { class: 'title-input', rows: '1', maxlength: '200', placeholder: 'מה צריך לעשות?', enterkeyhint: 'done', 'aria-label': 'מה צריך לעשות' });
@@ -2864,13 +3578,13 @@
       V.users.filter(function (u) { return u.active && u.id !== S.me.id; }).sort(byName).forEach(function (u) {
         sel.appendChild(h('option', { value: u.id, text: u.name }));
       });
-      var assignee = t ? t.assigneeId : (preset.assigneeId && user(preset.assigneeId) ? preset.assigneeId : S.me.id);
+      var assignee = t ? t.assigneeId : (preset.assigneeId && user(preset.assigneeId) ? preset.assigneeId : parent && user(parent.assigneeId) ? parent.assigneeId : S.me.id);
       if (!Array.prototype.some.call(sel.options, function (o) { return o.value === assignee; })) sel.appendChild(h('option', { value: assignee, text: uname(assignee) }));
       sel.value = assignee;
       Array.prototype.forEach.call(sel.options, function (o) { if ((user(o.value) || {}).noApp) o.textContent = '🔧 ' + o.textContent; });
       var MULTI = '__multi';
       var multiBox = null, multiIds = [];
-      if (!t && isMgr()) { // שליחה לכמה עובדים: כל אחד מקבל עותק משלו
+      if (!t && isMgr() && !isStep) { // שליחה לכמה עובדים: כל אחד מקבל עותק משלו
         sel.appendChild(h('option', { value: MULTI, text: '👥 לכולם / לכמה עובדים…' }));
         var others = V.users.filter(function (u) { return u.active && u.id !== S.me.id; }).sort(byName);
         multiIds = others.map(function (u) { return u.id; });
@@ -2889,7 +3603,7 @@
       }
       var isMulti = function () { return sel.value === MULTI; };
       // 🔒 משימה אישית: רק כשאני רושם לעצמי. אף אחד אחר לא רואה אותה באפליקציה, גם לא מנהל.
-      var canPersonal = function () { return sel.value === S.me.id && (!t || (t.assigneeId === S.me.id && t.createdById === S.me.id)); };
+      var canPersonal = function () { return !isStep && sel.value === S.me.id && (!t || (t.assigneeId === S.me.id && t.createdById === S.me.id)); };
       st.personal = !!(t && t.personal);
       var persBtn = h('button', { class: 'opt pers-btn' + (st.personal ? ' on' : ''), type: 'button', text: '🔒 אישי' });
       var persHint = h('p', { class: 'small pers-hint' + (st.personal ? '' : ' hidden'), text: 'משימה אישית: רק את/ה רואה אותה. היא לא מופיעה לאף אחד אחר באפליקציה, גם לא למנהל.' });
@@ -2943,6 +3657,26 @@
       }
       el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: 'למי' }), sel, multiBox, hint, persRow, persHint, laterRow]));
       el.appendChild(laterBox);
+      // 🏗️ פרויקט (לא חובה): רק פרויקט שלי או ששותף איתי. צעד שייך לפרויקט של המשימה הראשית.
+      var projSel = null, hideCb = null, hideRow = null;
+      var canProj = !isStep && (!t || !t.projectId || !!proj(t.projectId)) && (myProjects().length > 0 || !!(t && t.projectId));
+      if (canProj) {
+        projSel = h('select', { 'aria-label': 'פרויקט', class: 'proj-sel' });
+        projSel.appendChild(h('option', { value: '', text: 'בלי פרויקט' }));
+        myProjects().forEach(function (p) { projSel.appendChild(h('option', { value: p.id, text: p.name })); });
+        var curP = t ? (t.projectId || '') : (preset.projectId && proj(preset.projectId) ? preset.projectId : '');
+        if (curP && !Array.prototype.some.call(projSel.options, function (o) { return o.value === curP; })) projSel.appendChild(h('option', { value: curP, text: projName(curP) }));
+        projSel.value = curP;
+        // "להציג ב'שלי'": רק כשהמשימה אצלי. מוסתרת = רק בדף הפרויקט, וביום התזכורת קופצת בכל זאת ל"להיום"
+        hideCb = h('input', { type: 'checkbox', id: 'hide-mine' });
+        hideCb.checked = t ? !t.hideMine : !(curP && (proj(curP) || {}).mineDefault === 'hide');
+        hideRow = h('label', { class: 'check-row hide-row', 'for': 'hide-mine' }, [hideCb, h('span', { text: '👁 להציג ב"שלי" (אם לא – רק בדף הפרויקט; ביום התזכורת היא קופצת בכל זאת ל"להיום")' })]);
+        var syncHide = function () { hideRow.classList.toggle('hidden', !projSel.value || sel.value !== S.me.id); };
+        projSel.addEventListener('change', function () { if (!t) hideCb.checked = !((proj(projSel.value) || {}).mineDefault === 'hide'); syncHide(); });
+        sel.addEventListener('change', syncHide);
+        syncHide();
+        el.appendChild(h('div', { class: 'field' }, [h('span', { class: 'lbl', text: '🏗️ פרויקט' }), projSel, hideRow]));
+      }
       function syncLaterBtn() { // לעובד בלי אפליקציה ההתראה הולכת לאחראי עליו
         var u = user(sel.value) || {};
         laterBtn.textContent = isMulti() ? '🔕 התראה אליהם מאוחר יותר' : u.noApp ? '🔕 התראה ל' + firstName(uname(u.supervisorId)) + ' מאוחר יותר' : '🔕 התראה אליו מאוחר יותר';
@@ -2977,7 +3711,7 @@
       // תוספות (נפתחות בלחיצה)
       var rem = remindField(t ? t.remindAt : '', st.dueDate);
       var remBox = h('div', { class: t && t.remindAt ? '' : 'hidden' }, rem.el);
-      var rep = t ? null : repeatField();
+      var rep = t || isStep ? null : repeatField();
       var repTime = timeSelect('', true);
       var repBox = rep ? h('div', { class: 'hidden' }, [rep.el, h('div', { class: 'field' }, [h('span', { class: 'lbl', text: '⏰ שעת תזכורת בכל הופעה (לא חובה)' }), repTime.el])]) : null;
       var note = h('textarea', { placeholder: 'פרטים נוספים (לא חובה)', maxlength: '2000', 'aria-label': 'הערה' });
@@ -3079,6 +3813,8 @@
         if (laterOn && laterAllowed()) { nAt = later.value(); if (nAt === null) return; }
         var due = picked === 'pick' ? (dateIn.value || '') : picked;
         var fields = { title: v, note: note.value.trim(), priority: st.priority, assigneeId: sel.value, dueDate: due, remindAt: remind };
+        if (projSel) fields.projectId = projSel.value;
+        var hideOn = !!(projSel && projSel.value && sel.value === S.me.id && !hideCb.checked);
         if (!t && isMulti()) { // עותק נפרד לכל עובד שנבחר
           targets.forEach(function (uid) {
             var mid = rid();
@@ -3099,10 +3835,14 @@
           if (nAt) tk.notifyAt = nAt;
           if (personal) tk.personal = true;
           if (st.contacts.length) tk.contacts = st.contacts.slice();
+          if (!tk.projectId) delete tk.projectId;
+          if (tk.projectId && fields.assigneeId === S.me.id) tk.hideMine = hideOn;
+          if (parent) { tk.parentId = parent.id; tk.stepRank = nextStepRank(parent.id); }
           queue({ type: 'create', task: tk });
           st.files.forEach(function (a) { queueUpload(nid, a); });
           var other = fields.assigneeId !== S.me.id;
           var u = user(fields.assigneeId) || {};
+          if (parent && !(other && !u.noApp && !u.hasPush)) { closeSheet(); toast(other ? 'הצעד נשלח ל' + u.name + ' ✓' : 'הצעד נוסף ✓'); return; }
           if (other && u.noApp) { // עובד בלי אפליקציה: נכנסת ישר לרשימה שלו
             closeSheet();
             toast('המשימה נוספה לרשימה של ' + u.name + ' ✓' + (nAt ? ' ההתראה ל' + uname(u.supervisorId) + ' תגיע ' + whenLabel(nAt) : ''));
@@ -3128,6 +3868,7 @@
           if (ch.assigneeId && nAt) ch.notifyAt = nAt;
           if (canPersonal() && !!t.personal !== st.personal) ch.personal = st.personal;
           if (JSON.stringify(t.contacts || []) !== JSON.stringify(st.contacts)) ch.contacts = st.contacts.slice();
+          if (projSel && fields.projectId && sel.value === S.me.id && hideOn !== !!t.hideMine) ch.hideMine = hideOn;
           if (Object.keys(ch).length) queue({ type: 'update', id: t.id, fields: ch });
           st.files.forEach(function (a) { queueUpload(t.id, a); });
           closeSheet();
@@ -3272,7 +4013,7 @@
     list.forEach(function (c) {
       var wa = waNumber(c.phone);
       box.appendChild(h('div', { class: 'ct-row' }, [
-        h('div', { class: 'ct-who' }, [c.name ? h('div', { class: 'ct-name', text: c.name }) : null, h('div', { class: 'ct-phone' }, ltrText(c.phone))]),
+        h('div', { class: 'ct-who' }, [c.name || c.role ? h('div', { class: 'ct-name', text: (c.name || '') + (c.role ? (c.name ? ' · ' : '') + c.role : '') }) : null, h('div', { class: 'ct-phone' }, ltrText(c.phone))]),
         h('div', { class: 'ct-acts' }, [
           h('a', { class: 'btn secondary ct-btn', href: telHref(c.phone), text: '📞 חיוג' }),
           wa ? h('a', { class: 'btn secondary ct-btn', href: 'https://wa.me/' + wa, target: '_blank', rel: 'noopener', text: '💬 וואטסאפ' }) : null
@@ -4344,11 +5085,19 @@
     derive();
     $('fab').addEventListener('click', function () {
       if (S.tab === 'notes') { openNote(null, 'text'); return; }
+      if (S.tab === 'projects') { openSheet(projEditSheet(null)); return; }
       openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null));
     });
     $('btnNotes').addEventListener('click', function () { // פתקים: לחיצה נוספת מחזירה ללשונית הקודמת
       if (S.tab === 'notes') S.tab = S.prevTab || 'mine';
-      else { S.prevTab = S.tab; S.tab = 'notes'; }
+      else { if (S.tab !== 'projects') S.prevTab = S.tab; S.tab = 'notes'; }
+      sset('tab', S.tab);
+      render();
+      window.scrollTo(0, 0);
+    });
+    $('btnProj').addEventListener('click', function () { // פרויקטים: לחיצה נוספת מחזירה ללשונית הקודמת
+      if (S.tab === 'projects') S.tab = S.prevTab || 'mine';
+      else { if (S.tab !== 'notes') S.prevTab = S.tab; S.tab = 'projects'; }
       sset('tab', S.tab);
       render();
       window.scrollTo(0, 0);

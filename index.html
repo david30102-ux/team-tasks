@@ -420,6 +420,72 @@
   .note-foot { margin: 12px 2px 0; }
   .chip.shared { color: var(--brand); font-weight: 700; }
   .note-share-list { max-height: none; }
+  /* משימה מורכבת (צעדים, לזכור, ממתין ל…) */
+  .proj-btn { padding: 6px 10px; }
+  @media (max-width: 480px) { .proj-btn .bl { display: none; } }
+  .next-step { font-size: 14px; color: var(--brand); font-weight: 600; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip.stepc { color: var(--brand); font-weight: 700; }
+  .chip.projc { color: var(--brand); }
+  .part-of .link-btn { padding: 0; text-align: start; }
+  .steps-box, .memo-box { margin-top: 10px; }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .step { display: flex; align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 4px 4px 6px; cursor: pointer; min-height: 50px; }
+  .step .check { flex: none; }
+  .step-body { flex: 1; min-width: 0; }
+  .step-t { font-weight: 600; overflow-wrap: anywhere; }
+  .step.is-done .step-t { text-decoration: line-through; color: var(--muted); font-weight: 500; }
+  .step.is-done .ring { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .step-sub { font-size: 13px; color: var(--muted); }
+  .step-mv { display: flex; flex-direction: column; flex: none; }
+  .mv { background: none; border: 0; color: var(--muted); font-size: 13px; width: 34px; height: 24px; cursor: pointer; padding: 0; }
+  .step-add-row { display: flex; gap: 8px; margin-top: 8px; }
+  .step-add-row input { flex: 1; min-width: 0; }
+  .memo-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); min-height: 44px; }
+  .memo-row input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0 4px; }
+  .memo-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .memo-row.done .memo-t { text-decoration: line-through; color: var(--muted); }
+  .link-btn.del { color: var(--bad); }
+  .wait-box { background: var(--warn-bg); color: var(--text); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+  .wait-t { font-weight: 700; color: var(--warn); }
+  .wait-box .actions { margin-top: 8px; }
+  /* פרויקטים */
+  .proj-card { background: var(--card); border-radius: 14px; padding: 10px 14px; box-shadow: var(--shadow); cursor: pointer; border-inline-start: 5px solid var(--brand); }
+  .pc-title { font-weight: 800; font-size: 17px; overflow-wrap: anywhere; }
+  .pc-light { margin-inline-end: 6px; }
+  .pc-line { font-size: 14px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj-goal { font-weight: 600; margin: 2px 0 4px; }
+  .proj-who { margin-bottom: 8px; }
+  .proj-status { background: var(--card); border-radius: 14px; padding: 10px 12px; box-shadow: var(--shadow); border-inline-start: 5px solid #2e9d4f; margin: 6px 0 4px; }
+  .proj-status.light-yellow { border-inline-start-color: var(--p-normal); }
+  .proj-status.light-red { border-inline-start-color: var(--p-high); }
+  .ps-head { display: flex; justify-content: space-between; align-items: center; }
+  .ps-k { font-weight: 700; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .ps-v { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .empty-v { color: var(--muted); }
+  .stages { list-style: none; margin: 0; padding: 0; }
+  .stage { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; border-bottom: 1px solid var(--line); min-height: 44px; padding: 4px 0; }
+  .stage input { width: 22px; height: 22px; margin: 0 4px; }
+  .st-t { flex: 1; min-width: 40%; font-weight: 600; }
+  .stage.cur .st-t { color: var(--brand); }
+  .stage.done .st-t { text-decoration: line-through; color: var(--muted); font-weight: 500; }
+  .st-due { font-size: 13px; color: var(--muted); }
+  .st-due.late { color: var(--bad); font-weight: 700; }
+  .log-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+  .log-item { border-bottom: 1px solid var(--line); padding: 8px 2px; }
+  .log-item.dec { background: var(--brand-soft); border-radius: 10px; padding: 8px; }
+  .log-h { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  .log-acts .link-btn { font-size: 13px; padding: 4px 6px; }
+  .log-t { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+  .link-btn.on { text-decoration: underline; }
+  .links { display: flex; flex-direction: column; gap: 6px; }
+  .proj-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; padding: 6px 0; }
+  .proj-mine { margin-top: 16px; }
+  .edit-rows { display: flex; flex-direction: column; gap: 8px; }
+  .edit-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .edit-row input[type=text], .edit-row input[type=url] { flex: 1 1 150px; min-width: 0; width: auto; }
+  .edit-row input[type=date] { flex: 0 1 150px; width: auto; }
+  .edit-row.c3 input { flex: 1 1 100px; }
+  .hide-row { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -429,6 +495,7 @@
     <header class="top">
       <div class="grow"><span class="brandname">משימות</span><span id="who" class="who"></span></div>
       <button id="syncState" class="sync hidden" type="button"></button>
+      <button id="btnProj" class="notes-btn proj-btn hidden" type="button" aria-label="פרויקטים" aria-pressed="false">🏗️<span class="bl"> פרויקטים</span></button>
       <button id="btnNotes" class="notes-btn hidden" type="button" aria-label="פתקים" aria-pressed="false">📝 פתקים</button>
       <button id="btnSettings" class="icon-btn" type="button" aria-label="הגדרות">⚙</button>
     </header>
