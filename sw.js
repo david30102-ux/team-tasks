@@ -3,7 +3,7 @@
 // בכל עדכון של האפליקציה מעלים את VERSION (חייב להיות זהה ל-APP_VERSION ב-app.js).
 var VERSION = '2.21.0';
 var CACHE = 'tt-' + VERSION;
-var SHELL = ['./', 'index.html', 'clean.js', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+var SHELL = ['./', 'index.html', 'clean.js', 'paint.js', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 importScripts('config.js');
 var CFG = self.APP_CONFIG || {};

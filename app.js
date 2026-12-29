@@ -156,6 +156,7 @@
     ups: sget('ups', []),
     seen: sget('seen', null),
     tab: sget('tab', 'mine'),
+    wPaint: sget('wPaint', ''), // לשונית תחזוקה שבה פתוח דף הצבע (מזהה העובד)
     meet: sget('meet', null),
     net: 'ok',
     flushing: false, syncing: false, uploading: false, retryTimer: 0, dragging: false, renderLater: false
@@ -421,6 +422,8 @@
     S.token = ''; S.me = null; S.data = emptyData(); S.seen = null; S.meet = null; S.ups = [];
     ['token', 'me', 'data', 'seen', 'meet', 'ups', 'pushToken', 'pushAt'].forEach(sdel);
     if (window.CLEAN) CLEAN.clear();
+    if (window.PAINT) PAINT.clear();
+    S.wPaint = ''; sdel('wPaint');
     idbClear();
     while (stack.length) stack.pop();
     showTop();
@@ -786,9 +789,9 @@
     var keep = histKeep();
     searchBar();
     el.textContent = '';
-    $('fab').classList.toggle('hidden', S.tab === 'clean');
+    $('fab').classList.toggle('hidden', S.tab === 'clean' || paintMode());
     $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : 'משימה חדשה');
-    var q = (LQ[S.tab] || '').trim();
+    var q = paintMode() ? '' : (LQ[S.tab] || '').trim();
     if (S.tab === 'clean') CLEAN.view(el);
     else if (S.tab === 'notes') viewNotes(el, q);
     else if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
@@ -805,7 +808,7 @@
   var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים' };
   function searchBar() {
     var wrap = $('searchWrap'), qi = $('listQ'), x = $('listQx');
-    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0);
+    var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0) && !paintMode();
     wrap.classList.toggle('hidden', !on);
     if (!on) return;
     if (!qi.getAttribute('data-wired')) {
@@ -1005,6 +1008,8 @@
   function firstName(n) { return String(n || '').split(' ')[0]; }
   /** האם אני מנהל את המשימות של העובד הזה (הוא בלי אפליקציה, ואני האחראי עליו או מנהל). */
   function manages(uid) { var u = user(uid); return !!u && !!u.noApp && (isMgr() || u.supervisorId === S.me.id); }
+  /** בלשונית של עובד תחזוקה פתוח דף הצבע (ולא רשימת המשימות). */
+  function paintMode() { return !!window.PAINT && S.tab.indexOf('w:') === 0 && S.wPaint === S.tab.slice(2) && manages(S.wPaint); }
   /** למי מגיעה התראה על משימה של העובד הזה: לו, או (בלי אפליקציה) לאחראי עליו. */
   function notifyWho(uid) { var u = user(uid) || {}; return u.noApp ? (u.supervisorId ? uname(u.supervisorId) : '') : u.name || ''; }
   function canDone(t) { return t.assigneeId === S.me.id || manages(t.assigneeId); }
@@ -1030,6 +1035,18 @@
       }
       taskLists(el, uid, 'המשימות הפתוחות', true);
       return;
+    }
+    if (window.PAINT && manages(uid)) { // עובד תחזוקה: משימות / דף צבע
+      var pm = S.wPaint === uid;
+      el.appendChild(h('div', { class: 'chips w-mode' }, [['', '📋 משימות'], [uid, '🎨 צבע']].map(function (o) {
+        return h('button', { class: 'opt' + ((pm ? uid : '') === o[0] ? ' on' : ''), type: 'button', 'data-wmode': o[0] ? 'paint' : 'tasks', text: o[1], onclick: function () {
+          if (S.wPaint === o[0]) return;
+          S.wPaint = o[0]; sset('wPaint', o[0]);
+          if (o[0]) PAINT.enter();
+          render(); window.scrollTo(0, 0);
+        } });
+      })));
+      if (pm) { PAINT.view(el, uid); return; }
     }
     var sup = u.supervisorId ? (u.supervisorId === S.me.id ? 'אני' : uname(u.supervisorId)) : 'עוד לא נקבע';
     el.appendChild(h('div', { class: 'worker-head' }, [
@@ -4340,6 +4357,11 @@
       render: render, lostLogin: lostLogin, logout: logoutHere, firstName: firstName, prettyPhone: prettyPhone,
       installBox: installBox, checkForUpdate: checkForUpdate, APP_URL: APP_URL, version: APP_VERSION,
       enablePush: enablePush, pushHere: pushHere, testPush: testPush
+    });
+    if (window.PAINT) PAINT.setup({ // דף צבע (paint.js) בתוך לשונית התחזוקה
+      h: h, api: api, sget: sget, sset: sset, sdel: sdel, S: S, render: render, lostLogin: lostLogin, sync: sync,
+      openSheet: openSheet, closeSheet: closeSheet, sheetHead: sheetHead, live: live, toast: toast, busy: busy, errText: errText,
+      today: today, firstName: firstName, uname: uname, openTask: openTask, laterField: laterField
     });
     derive();
     $('fab').addEventListener('click', function () {
