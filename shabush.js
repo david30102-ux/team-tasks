@@ -804,6 +804,7 @@
       el.appendChild(h('ul', { class: 'sb-seed', 'data-sb-seedsum': '1' }, [
         h('li', { text: s.boys + ' בחורים' })
       ].concat(rows).concat([
+        s.visited ? h('li', { text: '🏫 היו בשבוש (מטופס ההגעה, עם התאריך): ' + s.visited }) : null,
         h('li', { text: '⬇ ירדו מהרשימה (אדום בקובץ): ' + s.dropped }),
         h('li', { text: '⭐ מתאימים מאוד (מודגשים בקובץ): ' + s.star }),
         h('li', { text: '☎ בלי טלפון: ' + s.noPhone }),
