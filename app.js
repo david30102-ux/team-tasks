@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.23.1';
+  var APP_VERSION = '2.24.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -442,6 +442,7 @@
     ['token', 'me', 'data', 'seen', 'meet', 'ups', 'pushToken', 'pushAt'].forEach(sdel);
     if (window.CLEAN) CLEAN.clear();
     if (window.PAINT) PAINT.clear();
+    if (window.SHABUSH) SHABUSH.clear();
     S.wPaint = ''; sdel('wPaint');
     idbClear();
     while (stack.length) stack.pop();
@@ -792,6 +793,7 @@
     });
     if (isMgr()) tabs.push(['team', 'צוות', 0]);
     if (S.me.cleanAdmin && window.CLEAN) { var cb = CLEAN.badge(); tabs.push(['clean', cb ? '🧹' : '🧹 ניקיון', cb]); } // עם בקשות שמחכות: רק הסמל והמונה, כדי שהמספר לא ייחתך
+    if (S.me.shabush && window.SHABUSH) tabs.push(['shabush', '🎯 שבושים', 0]); // גיוס בחורים (shabush.js)
     tabs.push(['history', 'היסטוריה', 0]);
     if (S.tab !== 'notes' && S.tab !== 'projects' && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים ופרויקטים: נפתחים מהכפתורים למעלה
     var nav = $('tabs');
@@ -812,9 +814,10 @@
     searchBar();
     el.textContent = '';
     $('fab').classList.toggle('hidden', S.tab === 'clean' || paintMode());
-    $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : S.tab === 'projects' ? 'פרויקט חדש' : 'משימה חדשה');
+    $('fab').setAttribute('aria-label', S.tab === 'notes' ? 'פתק חדש' : S.tab === 'projects' ? 'פרויקט חדש' : S.tab === 'shabush' ? 'בחור חדש' : 'משימה חדשה');
     var q = paintMode() ? '' : (LQ[S.tab] || '').trim();
     if (S.tab === 'clean') CLEAN.view(el);
+    else if (S.tab === 'shabush') SHABUSH.view(el, q);
     else if (S.tab === 'notes') viewNotes(el, q);
     else if (S.tab === 'projects') viewProjects(el, q);
     else if (q && (S.tab !== 'team' || isMgr())) viewSearch(el, q);
@@ -827,8 +830,8 @@
 
   // ---------------------------------------------------------------- חיפוש ב"שלי" / "נתתי" / "צוות"
   // תיבת החיפוש יושבת מחוץ ל-#view, כך שעדכון הרשימה לא סוגר את המקלדת באמצע הקלדה.
-  var LQ = { mine: '', given: '', team: '', notes: '', projects: '' };
-  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים', projects: '🔍 חיפוש בפרויקטים' };
+  var LQ = { mine: '', given: '', team: '', notes: '', projects: '', shabush: '' };
+  var LQ_PH = { mine: '🔍 חיפוש במשימות שלי', given: '🔍 חיפוש במשימות שנתתי', team: '🔍 חיפוש בכל משימות הצוות', notes: '🔍 חיפוש בפתקים', projects: '🔍 חיפוש בפרויקטים', shabush: '🔍 חיפוש לפי שם, ישיבה, יישוב או טלפון' };
   function searchBar() {
     var wrap = $('searchWrap'), qi = $('listQ'), x = $('listQx');
     var on = (LQ.hasOwnProperty(S.tab) || S.tab.indexOf('w:') === 0) && (S.tab !== 'team' || isMgr()) && (S.tab !== 'notes' || V.notes.length > 0) && (S.tab !== 'projects' || V.projects.length > 3) && !paintMode();
@@ -5098,8 +5101,14 @@
       openSheet: openSheet, closeSheet: closeSheet, sheetHead: sheetHead, live: live, toast: toast, busy: busy, errText: errText,
       today: today, firstName: firstName, uname: uname, openTask: openTask, laterField: laterField
     });
+    if (window.SHABUSH) SHABUSH.setup({ // שבושים (shabush.js): לשונית הגיוס
+      h: h, api: api, sget: sget, sset: sset, sdel: sdel, S: S, render: render, lostLogin: lostLogin,
+      openSheet: openSheet, replaceSheet: replaceSheet, closeSheet: closeSheet, sheetHead: sheetHead, live: live, toast: toast, busy: busy, errText: errText,
+      today: today, hebDate: hebDate, firstName: firstName, prettyPhone: prettyPhone
+    });
     derive();
     $('fab').addEventListener('click', function () {
+      if (S.tab === 'shabush') { SHABUSH.add(); return; }
       if (S.tab === 'notes') { openNote(null, 'text'); return; }
       if (S.tab === 'projects') { openSheet(projEditSheet(null)); return; }
       openSheet(editSheet(null, S.tab.indexOf('w:') === 0 ? { assigneeId: S.tab.slice(2) } : null));
