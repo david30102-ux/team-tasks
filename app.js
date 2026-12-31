@@ -1,8 +1,8 @@
 ﻿/* משימות צוות – המסך (גרסה 2: המערכת המלאה). כל טקסט בעברית, מימין לשמאל. */
 (function () {
   'use strict';
-
   var APP_VERSION = '2.26.0';
+>>>>>>> main
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -803,6 +803,8 @@
     var nav = $('tabs');
     nav.textContent = '';
     nav.classList.toggle('many', tabs.length > 4);
+    // יותר מ-4 לשוניות: בטלפון שתי שורות (או יותר), כדי שהשמות לא ייחתכו. מספר הלשוניות בשורה מתחלק שווה (7 → 4+3, 6 → 3+3)
+    nav.style.setProperty('--cols', String(tabs.length > 4 ? Math.ceil(tabs.length / Math.ceil(tabs.length / 4)) : tabs.length));
     tabs.forEach(function (t) {
       var on = S.tab === t[0];
       nav.appendChild(h('button', {

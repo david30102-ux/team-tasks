@@ -360,9 +360,11 @@
   .worker-head .wh-title { font-size: 18px; font-weight: 800; margin-bottom: 2px; }
   .worker-head .actions { margin-top: 10px; }
   .tabs .tab { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .tabs.many { gap: 3px; padding-inline: 6px; }
-  .tabs.many .tab { font-size: 13.5px; padding: 9px 2px; }
-  .tabs.many .tab .count { margin-inline-start: 2px; padding: 0 4px; min-width: 16px; }
+  /* הרבה לשוניות: בטלפון עוברות לשתי שורות (השמות המלאים נראים); במסך רחב – שורה אחת */
+  .tabs.many { flex-wrap: wrap; gap: 4px; padding: 6px 8px; }
+  .tabs.many .tab { flex: 1 1 calc(100% / var(--cols, 4) - 4px); min-height: 40px; padding: 7px 2px; }
+  .tabs.many .tab .count { margin-inline-start: 4px; padding: 0 5px; min-width: 18px; }
+  @media (min-width: 761px) { .tabs.many { flex-wrap: nowrap; } .tabs.many .tab { flex: 1 1 0; } }
   .hist-bar { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
   .hist-bar input { flex: 2 1 200px; }
   .hist-bar select { flex: 1 1 120px; }
