@@ -424,7 +424,9 @@
   .note-share-list { max-height: none; }
   /* משימה מורכבת (צעדים, לזכור, ממתין ל…) */
   .proj-btn { padding: 6px 10px; }
-  @media (max-width: 480px) { .proj-btn .bl { display: none; } }
+  /* טלפון: "פרויקטים" ו"פתקים" עם המילה המלאה, קצת יותר קטנים, כדי שייכנסו ליד השם */
+  @media (max-width: 480px) { .top { gap: 6px; } .notes-btn, .proj-btn { font-size: 14px; padding: 5px 9px; min-height: 38px; } }
+  @media (max-width: 360px) { .notes-btn, .proj-btn { font-size: 13px; padding: 5px 7px; } .top .icon-btn { min-width: 38px; } }
   .next-step { font-size: 14px; color: var(--brand); font-weight: 600; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip.stepc { color: var(--brand); font-weight: 700; }
   .chip.projc { color: var(--brand); }
