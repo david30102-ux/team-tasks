@@ -1,8 +1,8 @@
-﻿/* משימות צוות – המסך (גרסה 2: המערכת המלאה). כל טקסט בעברית, מימין לשמאל. */
+/* משימות צוות – המסך (גרסה 2: המערכת המלאה). כל טקסט בעברית, מימין לשמאל. */
 (function () {
   'use strict';
+
   var APP_VERSION = '2.26.0';
->>>>>>> main
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
