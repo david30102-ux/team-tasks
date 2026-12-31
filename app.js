@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.29.0';
+  var APP_VERSION = '2.30.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -5109,7 +5109,7 @@
     });
     if (window.SHABUSH) SHABUSH.setup({ // שבושים (shabush.js): לשונית הגיוס
       h: h, api: api, sget: sget, sset: sset, sdel: sdel, S: S, render: render, lostLogin: lostLogin,
-      openSheet: openSheet, replaceSheet: replaceSheet, closeSheet: closeSheet, sheetHead: sheetHead, live: live, toast: toast, busy: busy, errText: errText,
+      openSheet: openSheet, replaceSheet: replaceSheet, closeSheet: closeSheet, closeAll: closeAll, sheetHead: sheetHead, live: live, toast: toast, busy: busy, errText: errText,
       today: today, hebDate: hebDate, firstName: firstName, prettyPhone: prettyPhone
     });
     derive();
