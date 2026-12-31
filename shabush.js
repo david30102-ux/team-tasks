@@ -60,6 +60,25 @@
     var st = document.createElement('style');
     st.textContent = CSS;
     document.head.appendChild(st);
+    // חוזרים לאפליקציה אחרי טופס ההגעה (עד 3 שעות): בודקים מיד אם התשובה נכנסה
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible' || !B.formAt || !U.S.me || !U.S.me.shabush) return;
+      if (Date.now() - B.formAt > 3 * 3600000) { B.formAt = 0; return; }
+      load(true);
+    });
+  }
+  /** קישור לטופס ההגעה, כשהשם הפרטי, הטלפון, הישיבה והר"מ כבר ממולאים. */
+  function formUrl(b) {
+    var F = D().form;
+    if (!F || !F.url) return '';
+    var e = F.e || {}, p = [['usp', 'pp_url']];
+    var parts = String(b.name || '').trim().split(/\s+/);
+    if (e.first && parts[0]) p.push([e.first, parts[0]]); // שם פרטי; שם המשפחה – גיא משלים (אם אין לו שאלה בקישור)
+    if (e.last && parts.length > 1) p.push([e.last, parts.slice(1).join(' ')]);
+    if (e.phone && b.phone) p.push([e.phone, '0' + String(b.phone).replace(/^972/, '')]);
+    if (e.yesh && b.yid && yName(b.yid)) p.push([e.yesh, yName(b.yid)]);
+    if (e.rav && b.rav) p.push([e.rav, b.rav]);
+    return F.url + '?' + p.map(function (x) { return (x[0] === 'usp' ? 'usp' : 'entry.' + x[0]) + '=' + encodeURIComponent(x[1]); }).join('&');
   }
   function clear() { B.data = null; B.sel = {}; B.selMode = false; B.q = ''; B.err = ''; B.photos = {}; B.lastLoad = 0; U.sdel('sbData'); U.sdel('sbFilter'); }
   function rerender() { if (U.S.token && U.S.me) U.render(); }
@@ -68,7 +87,7 @@
   function D() { return B.data || { boys: [], log: [], yeshivot: [], tpl: [], names: {} }; }
   function setData(r) {
     var d = {};
-    ['today', 'ver', 'boys', 'log', 'yeshivot', 'tpl', 'names', 'users', 'seed'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
+    ['today', 'ver', 'boys', 'log', 'yeshivot', 'tpl', 'names', 'users', 'seed', 'form'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
     var same = JSON.stringify(d) === JSON.stringify(B.data);
     B.data = d;
     U.sset('sbData', d);
@@ -77,14 +96,16 @@
     Object.keys(B.sel).forEach(function (k) { if (!ok[k]) delete B.sel[k]; });
     return !same;
   }
-  function load() {
+  /** form: חוזרים מטופס ההגעה – השרת בודק מיד אם נכנסה תשובה חדשה. */
+  function load(form) {
     if (B.loading) return B.loadP;
     B.loading = true;
-    B.loadP = U.api('shabushData', {}).then(function (r) {
+    B.loadP = U.api('shabushData', form ? { form: 1 } : {}).then(function (r) {
       B.loading = false;
       B.lastLoad = Date.now();
       var was = B.err + '|' + B.net, changed = false;
       if (r.ok) { B.err = ''; B.net = 'ok'; changed = setData(r); }
+      if (r.ok && r.formN) U.toast('📝 מטופס ההגעה: ' + (r.formN === 1 ? 'בחור אחד סומן' : r.formN + ' בחורים סומנו') + ' "היה בשבוש"');
       else if (r.error === 'auth') { U.lostLogin(); return; }
       else if (r.error === 'network') B.net = 'off';
       else B.err = r.error;
@@ -383,6 +404,12 @@
             save({ kind: 'stage', id: b.id, stage: s }, e.currentTarget, 'השלב עודכן: ' + STAGE_HE[s], { close: false });
           } });
         })));
+        // טופס ההגעה: גיא ממלא עם הבחור. אחרי השליחה הבחור מסומן לבד "היה בשבוש"
+        var fu = formUrl(b);
+        if (fu) {
+          el.appendChild(h('div', { class: 'actions sb-form' }, [h('a', { class: 'btn secondary', href: fu, target: '_blank', rel: 'noopener', 'data-sb-form': '1', text: '📝 טופס הגעה (ממלאים עם הבחור)', onclick: function () { B.formAt = Date.now(); } })]));
+          if (!b.visit) el.appendChild(h('p', { class: 'small', text: 'השם, הטלפון, הישיבה והר"מ כבר ממולאים בטופס. אחרי השליחה הבחור יסומן לבד "היה בשבוש".' }));
+        }
         // השבוש
         if (b.visit || STAGES.indexOf(b.stage) >= STAGES.indexOf('visited')) {
           el.appendChild(h('div', { class: 'sb-visit' }, [
