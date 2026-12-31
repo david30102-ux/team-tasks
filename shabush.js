@@ -672,32 +672,80 @@
       return name || phone ? { name: name, phone: phone } : null;
     }).filter(function (x) { return x; });
   }
-  /** הטקסט שנקרא מצילום הדף → [{name, phone}]. שורה עם שם וטלפון – בחור.
-   * כשהטבלה נקראה טור אחרי טור (קודם כל השמות, אחר כך כל הטלפונים) – מצמידים לפי הסדר. גיא בודק מול התמונה ומתקן. */
+  // ---------------------------------------------------------------- צילום דף: מה ש-Drive קרא → שורות
+  // Drive (חינם) קורא היטב מספרים ודפוס, אבל כתב יד עברי כמעט לא. לכן העוגן הוא הטלפון: כל טלפון – שורה.
+  // מתקנים בלבולים נפוצים של הקריאה: S/O/l במקום 5/0/1, 0 שנבלע או נקרא 5/9, מספר שנחתך לשתי מילים.
+  var LOOK = { O: '0', o: '0', S: '5', s: '5', l: '1', I: '1', '|': '1' };
+  function phoneFix(d) {
+    if (/^972\d{8,9}$/.test(d)) d = '0' + d.slice(3);
+    if (d.length > 10) { var m = d.match(/05\d{8}/); return m ? m[0] : ''; }
+    if (d.length === 10 && d[0] !== '0' && d[1] === '5') d = '0' + d.slice(1);
+    if (d.length === 9 && d[0] === '5') d = '0' + d;
+    return d.length === 9 || d.length === 10 ? d : '';
+  }
+  function numTok(t) { return /\d/.test(t) && /^[\d\-.\/OoSsIl|]+$/.test(t); }
+  function digitsOf(t) { return t.replace(/[OoSsIl|]/g, function (c) { return LOOK[c]; }).replace(/\D/g, ''); }
+  function linePhones(words) {
+    var out = [], i = 0;
+    while (i < words.length) {
+      if (!numTok(words[i])) { i++; continue; }
+      var d = digitsOf(words[i]), j = i;
+      while (d.length < 9 && j + 1 < words.length && numTok(words[j + 1])) { j++; d += digitsOf(words[j]); }
+      var p = d.length >= 9 ? phoneFix(d) : '';
+      if (p && (j === i || d.length <= 10)) { out.push({ p: p, from: i, to: j }); i = j + 1; } else i++;
+    }
+    return out;
+  }
+  function fmtPhone(d) { return /^05\d{8}$/.test(d) ? d.slice(0, 3) + '-' + d.slice(3) : /^0[2-489]\d{7}$/.test(d) ? d.slice(0, 2) + '-' + d.slice(2) : d; }
+  function hebOnly(s) { return String(s || '').split(/\s+/).filter(function (w) { return /[א-ת]/.test(w); }).join(' ').replace(/[^א-ת"'׳״\s\-]/g, '').replace(/\s+/g, ' ').trim(); }
+  var HEAD = /^(בס"?ד|רשימת .*|שם|שמות|שם מלא|שם ומשפחה|טלפון|טל|פלאפון|נייד|ישיבה|ישוב|יישוב|עיר|שם הר"?מ|ר"?מ|כיתה|מס'?|מספר)$/;
+  /** הטקסט שנקרא מצילום הדף → [{name, phone}]. שם – רק אם נקרא בעברית באותה שורה עם הטלפון.
+   * שורות עברית בלי טלפון מוצמדות לטלפונים רק כשמספרן שווה (טבלה שנקראה טור אחרי טור); אחרת זה בדרך כלל כתב יד שלא נקרא. */
   function ocrRows(text) {
-    var PH = /(^|[^\d+])((?:\+?972[\- ]?|0)\d{1,2}(?:[\- .–]?\d){7})/g;
-    var HEAD = /^(שם|שמות|שם מלא|שם ומשפחה|טלפון|טל|פלאפון|נייד|ישיבה|יישוב|עיר|כיתה|מס|מספר)[\s'".:]*$/;
-    var pairs = [], names = [], phones = [];
+    var rows = [], loose = [];
     String(text || '').split(/\n/).forEach(function (line) {
       line = line.replace(/^\s*\d{1,3}[.)]\s+/, '').trim();
       if (!line) return;
-      var ph = [], m;
-      PH.lastIndex = 0;
-      while ((m = PH.exec(line))) ph.push(m[2].trim());
-      var rest = line.replace(PH, function (a, pre) { return pre + ' '; }).replace(/[\t,;|:\-–_]+/g, ' ').replace(/\s+/g, ' ').trim();
-      var nm = /[א-ת].*[א-ת]/.test(rest) && !HEAD.test(rest) ? rest : '';
-      if (nm && ph.length === 1) pairs.push({ name: nm, phone: ph[0] });
-      else { if (nm) names.push(nm); ph.forEach(function (p) { phones.push(p); }); }
+      var words = line.split(/\s+/), ph = linePhones(words);
+      if (!ph.length) { var hb = hebOnly(line); if (hb.length > 2 && !HEAD.test(hb)) loose.push(hb); return; }
+      ph.forEach(function (x) {
+        var nm = '';
+        if (ph.length === 1) {
+          nm = hebOnly(words.slice(0, x.from).join(' '));
+          var aft = hebOnly(words.slice(x.to + 1).join(' '));
+          if (!nm && aft && aft.split(' ').length <= 3) nm = aft;
+          if (HEAD.test(nm)) nm = '';
+        }
+        rows.push({ name: nm, phone: fmtPhone(x.p) });
+      });
     });
-    // מצמידים מהסוף: שורת כותרת בראש הדף ("רשימה מישיבת…") לא מזיזה את כל השמות
-    var n = Math.max(names.length, phones.length), dn = n - names.length, dp = n - phones.length;
-    for (var i = 0; i < n; i++) pairs.push({ name: names[i - dn] || '', phone: phones[i - dp] || '' });
-    return pairs;
+    if (!rows.length) return loose.map(function (n) { return { name: n, phone: '' }; });
+    if (loose.length === rows.length && rows.every(function (r) { return !r.name; })) rows.forEach(function (r, i) { r.name = loose[i]; });
+    return rows;
   }
-  /** רשימת בחורים מאותה ישיבה: הישיבה, הסוג, המקור והר"מ – פעם אחת; ואז שם וטלפון לכל בחור. */
+  /** "כנ"ל" על הדף: ״ / " / = / – / כנ"ל */
+  function isDitto(s) { return /^\s*(״|"|''|〃|=|-|–|—|~|כנ"?ל|\s)+\s*$/.test(String(s || '')) && String(s).trim() !== ''; }
+  function yKey(s) { return String(s || '').replace(/["'`״׳\-–.,()]/g, ' ').replace(/^\s*ישיבת?\s+/, '').replace(/\s+/g, ' ').trim(); }
+  /** ישיבה קיימת לפי מה שנכתב (גם בלי "ישיבת", גם חלק מהשם אם יש רק אחת כזו). */
+  function yMatch(text) {
+    var k = yKey(text);
+    if (!k) return null;
+    var Y = D().yeshivot;
+    var ex = Y.filter(function (y) { return yKey(y.name) === k; });
+    if (ex.length) return ex[0];
+    if (k.length < 3) return null;
+    var part = Y.filter(function (y) { var n = yKey(y.name); return n.indexOf(k) >= 0 || (n.length >= 3 && k.indexOf(n) >= 0); });
+    return part.length === 1 ? part[0] : null;
+  }
+  function phoneKey(s) { var d = String(s || '').replace(/\D/g, ''); if (/^972/.test(d)) d = '0' + d.slice(3); return d; }
+  function boyByPhone(s) { var k = phoneKey(s); if (k.length < 9) return null; return D().boys.find(function (b) { return b.phone && phoneKey(b.phone) === k; }) || null; }
+  function phoneOk(s) { return /^0\d{8,9}$/.test(phoneKey(s)); }
+
+  /** רשימת בחורים: הישיבה, הסוג, המקור והר"מ – פעם אחת; ואז שם וטלפון לכל בחור.
+   * אפשר גם ישיבה, ר"מ ויישוב לכל שורה (כמו בדף של גיא): ישיבה / ר"מ ריקים = כמו השורה שמעל. */
   function listSheet() {
     return function (el) {
-      var st = { kind: defKind(), src: 'visit' };
+      var st = { kind: defKind(), src: 'visit', more: false };
       U.sheetHead(el, '📋 רשימת בחורים מישיבה');
       el.appendChild(h('div', { class: 'sb-lone' }, [
         h('span', { class: 'small', text: 'בוחרים פעם אחת את הישיבה, ואז שם וטלפון לכל בחור.' }),
@@ -726,42 +774,92 @@
       var rav = h('input', { type: 'text', placeholder: 'שם הר"מ – לכל הרשימה (לא חובה)', 'data-sb-lrav': '1', autocomplete: 'off' });
       el.appendChild(field('ר"מ', rav));
 
-      // הבחורים: שורה = שם + טלפון. כשכותבים בשורה האחרונה – נפתחת עוד אחת.
+      // השלמה אוטומטית: ישיבות קיימות ויישובים שכבר הופיעו
+      var towns = {};
+      D().boys.forEach(function (b) { if (b.town) towns[b.town] = 1; });
+      el.appendChild(h('datalist', { id: 'sbYList' }, D().yeshivot.map(function (y) { return h('option', { value: y.name }); })));
+      el.appendChild(h('datalist', { id: 'sbTList' }, Object.keys(towns).sort(function (a, c) { return a.localeCompare(c, 'he'); }).map(function (t) { return h('option', { value: t }); })));
+
+      // הבחורים: שורה = שם + טלפון (ובמצב המורחב גם ישיבה, ר"מ ויישוב). כשכותבים בשורה האחרונה – נפתחת עוד אחת.
       var box = h('div', { class: 'sb-lrows' });
       var saveBtn = null;
       function rowsEls() { return Array.prototype.slice.call(box.querySelectorAll('.sb-lrow')); }
-      function val(r) { return { name: r.querySelector('[data-sb-lname]').value.trim(), phone: r.querySelector('[data-sb-lphone]').value.trim() }; }
+      function inp(r, k) { return r.querySelector('[data-sb-l' + k + ']'); }
+      function val(r) { return { name: inp(r, 'name').value.trim(), phone: inp(r, 'phone').value.trim(), yesh: inp(r, 'yesh').value.trim(), rav: inp(r, 'rav2').value.trim(), town: inp(r, 'town').value.trim() }; }
       function filled(r) { var v = val(r); return !!(v.name || v.phone); }
+      function skipped(r) { return r.classList.contains('exists') && !r._force; }
       function refresh() {
         var all = rowsEls();
         all.forEach(function (r, i) { r.querySelector('.sb-lnum').textContent = (i + 1) + '.'; });
         if (!all.length || filled(all[all.length - 1])) addRow();
-        var n = rowsEls().filter(filled).length;
+        var n = rowsEls().filter(function (r) { return filled(r) && !skipped(r); }).length;
         var fromPh = rowsEls().some(function (r) { return r.classList.contains('sb-lph') && filled(r); });
         if (saveBtn) saveBtn.textContent = n ? (fromPh ? 'אישור ושמירת ' : 'שמירת ') + (n === 1 ? 'בחור אחד' : n + ' בחורים') : 'שמירה';
+      }
+      function setMore(on) {
+        st.more = on;
+        box.classList.toggle('more', on);
+        moreBtn.classList.toggle('on', on);
+        moreHint.classList.toggle('hidden', !on);
+      }
+      /** בחור שכבר ברשימה (לפי הטלפון): מסומן, ולא נשמר שוב – אלא אם מבקשים. */
+      function checkRow(r) {
+        var v = val(r), info = r.querySelector('.sb-linfo');
+        var ex = v.phone ? boyByPhone(v.phone) : null;
+        r.classList.toggle('exists', !!ex);
+        r.classList.toggle('forced', !!(ex && r._force));
+        inp(r, 'phone').classList.toggle('sb-lchk', !!v.phone && !phoneOk(v.phone) && (r.classList.contains('sb-lph') || document.activeElement !== inp(r, 'phone')));
+        info.textContent = '';
+        info.classList.toggle('hidden', !ex);
+        if (!ex) { r._force = false; return; }
+        info.appendChild(h('span', { text: '✓ כבר ברשימה: ' + ex.name + (r._force ? '' : ' – לא יישמר שוב. ') }));
+        if (!r._force) info.appendChild(h('button', { class: 'opt', type: 'button', 'data-sb-lkeep': '1', text: 'בחור אחר – לשמור', onclick: function () { r._force = true; checkRow(r); refresh(); } }));
+      }
+      function yHint(r) {
+        var t = inp(r, 'yesh').value.trim(), hn = r.querySelector('.sb-lyh');
+        if (!t) { hn.textContent = ''; return; }
+        if (isDitto(t)) { hn.textContent = 'כנ"ל'; hn.className = 'sb-lyh'; return; }
+        var y = yMatch(t);
+        hn.textContent = y ? '✓ ' + y.name : '＋ ישיבה חדשה';
+        hn.className = 'sb-lyh ' + (y ? 'ok' : 'new');
       }
       function addRow(v, fromPhoto) {
         v = v || {};
         var nm = h('input', { type: 'text', value: v.name || '', placeholder: 'שם', 'data-sb-lname': '1', autocomplete: 'off', enterkeyhint: 'next' });
         var ph = h('input', { type: 'tel', class: 'ltr', value: v.phone || '', placeholder: 'טלפון', 'data-sb-lphone': '1', autocomplete: 'off', enterkeyhint: 'next' });
+        var ye = h('input', { type: 'text', value: v.yesh || '', placeholder: 'ישיבה', list: 'sbYList', 'data-sb-lyesh': '1', autocomplete: 'off', enterkeyhint: 'next' });
+        var rv = h('input', { type: 'text', value: v.rav || '', placeholder: 'ר"מ', 'data-sb-lrav2': '1', autocomplete: 'off', enterkeyhint: 'next' });
+        var tw = h('input', { type: 'text', value: v.town || '', placeholder: 'יישוב', list: 'sbTList', 'data-sb-ltown': '1', autocomplete: 'off', enterkeyhint: 'next' });
         var r = h('div', { class: 'sb-lrow' + (fromPhoto ? ' sb-lph' : '') }, [h('span', { class: 'sb-lnum' }), nm, ph,
           h('button', { class: 'sb-lx', type: 'button', 'data-sb-lx': '1', 'aria-label': 'מחיקת השורה', title: 'מחיקת השורה', text: '✕', onclick: function () { r.remove(); refresh(); } }),
+          h('div', { class: 'sb-lmore2' }, [h('div', { class: 'sb-lyw' }, [ye, h('span', { class: 'sb-lyh' })]), rv, tw]),
+          h('div', { class: 'sb-linfo hidden' }),
           h('div', { class: 'sb-lerr hidden' })]);
-        [nm, ph].forEach(function (inp) {
-          inp.addEventListener('input', function () { r.classList.remove('bad'); refresh(); });
-          inp.addEventListener('keydown', function (e) { // Enter = לשדה הבא
+        [nm, ph, ye, rv, tw].forEach(function (x) {
+          x.addEventListener('input', function () { r.classList.remove('bad'); if (x === ph) checkRow(r); if (x === ye) yHint(r); refresh(); });
+          x.addEventListener('keydown', function (e) { // Enter = לשדה הבא
             if (e.key !== 'Enter') return;
             e.preventDefault();
-            var all = Array.prototype.slice.call(box.querySelectorAll('input[type=text],input[type=tel]'));
-            var nx = all[all.indexOf(inp) + 1];
+            var all = Array.prototype.slice.call(box.querySelectorAll('input')).filter(function (i) { return i.offsetParent !== null; });
+            var nx = all[all.indexOf(x) + 1];
             if (nx) nx.focus();
           });
         });
+        ph.addEventListener('blur', function () { checkRow(r); });
         box.appendChild(r);
+        if (v.phone) checkRow(r);
+        if (v.yesh) yHint(r);
         return r;
       }
       for (var i = 0; i < 4; i++) addRow();
-      el.appendChild(h('h3', { class: 'sb-h3', text: 'הבחורים' }));
+      var moreBtn = h('button', { class: 'opt', type: 'button', 'data-sb-lmore': '1', text: '🏫 ישיבה, ר"מ ויישוב לכל שורה', onclick: function () { setMore(!st.more); } });
+      var moreHint = h('p', { class: 'small hidden sb-lmh', text: 'ישיבה או ר"מ ריקים = כמו השורה שמעל (כנ"ל). ביישוב כותבים ״ כדי להעתיק מלמעלה.' });
+      el.appendChild(h('div', { class: 'sb-lhead' }, [h('h3', { class: 'sb-h3', text: 'הבחורים' }), moreBtn]));
+      el.appendChild(moreHint);
+
+      // צילום דף בכתב יד: הצילום נשאר למעלה (נעוץ), עם הגדלה, וגיא משלים מולו
+      var shot = h('div', { class: 'sb-lshot hidden', 'data-sb-lshot': '1' });
+      el.appendChild(shot);
       el.appendChild(box);
 
       // הדבקה של רשימה מוכנה (מוואטסאפ / אקסל): כל שורה – בחור
@@ -782,10 +880,8 @@
         refresh();
       }
 
-      // צילום דף בכתב יד: Drive קורא את הטקסט, השורות מתמלאות, וגיא בודק מול התמונה לפני השמירה
       var file = h('input', { type: 'file', accept: 'image/*', class: 'hidden', 'data-sb-lfile': '1' });
       var photoBtn = h('button', { class: 'opt', type: 'button', 'data-sb-lphoto': '1', text: '📷 צילום דף בכתב יד', onclick: function () { file.click(); } });
-      var shot = h('div', { class: 'sb-lshot hidden', 'data-sb-lshot': '1' });
       file.addEventListener('change', function () {
         var fl = file.files && file.files[0];
         if (!fl) return;
@@ -797,22 +893,32 @@
             if (!r.ok) { if (r.error === 'auth') { U.lostLogin(); return; } U.toast(errText(r)); return; }
             var L = ocrRows(r.text);
             showShot(url, r.text);
-            if (!L.length) { U.toast('לא זוהו שמות או טלפונים בצילום. אפשר לנסות צילום ברור יותר, או להקליד.'); return; }
+            if (!L.length) { U.toast('לא זוהו טלפונים בצילום. אפשר לנסות צילום ברור יותר, או להקליד מול התמונה.'); return; }
+            setMore(true);
             putRows(L, true);
-            U.toast((L.length === 1 ? 'נקלטה שורה אחת' : 'נקלטו ' + L.length + ' שורות') + ' – בודקים מול התמונה, מתקנים ושומרים');
+            var ex = rowsEls().filter(function (x) { return x.classList.contains('sb-lph') && x.classList.contains('exists'); }).length;
+            var nm = L.filter(function (x) { return x.name; }).length;
+            U.toast('נקלטו ' + (L.length === 1 ? 'טלפון אחד' : L.length + ' טלפונים') + (nm ? ' (' + nm + ' עם שם)' : '') + (ex ? ' · ' + ex + ' כבר ברשימה' : '') + ' – משלימים מול התמונה ושומרים');
           });
         }).catch(function () { file.value = ''; U.busy(photoBtn, false); U.toast('לא הצלחתי לקרוא את התמונה.'); });
       });
       function showShot(url, text) {
         shot.textContent = '';
         var img = h('img', { src: url, alt: 'הדף שצולם', 'data-sb-limg': '1' });
-        img.onclick = function () { img.classList.toggle('big'); };
-        shot.appendChild(h('div', { class: 'small sb-lshot-h', text: '📷 הדף שצולם – בודקים שכל שם וטלפון נקלטו נכון (לחיצה על התמונה מגדילה)' }));
-        shot.appendChild(img);
+        var pan = h('div', { class: 'sb-lpan' }, [img]);
+        var zoom = h('button', { class: 'opt', type: 'button', 'data-sb-lzoom': '1', text: '🔍 הגדלה', onclick: function () {
+          var on = img.classList.toggle('zoom'); zoom.textContent = on ? '🔍 הקטנה' : '🔍 הגדלה'; zoom.classList.toggle('on', on);
+        } });
+        var hide = h('button', { class: 'opt', type: 'button', 'data-sb-lhide': '1', text: '▲ הסתרה', onclick: function () {
+          var off = shot.classList.toggle('folded'); hide.textContent = off ? '▼ הצגת הצילום' : '▲ הסתרה';
+        } });
+        img.onclick = function () { zoom.click(); };
+        shot.appendChild(h('div', { class: 'sb-lshot-bar' }, [h('span', { class: 'small', text: '📷 הדף שצולם – משלימים ובודקים מולו' }), zoom, hide]));
+        shot.appendChild(pan);
         shot.appendChild(h('details', { class: 'sb-lraw' }, [h('summary', { text: 'הטקסט שנקרא מהדף' }), h('div', { class: 'small', text: text })]));
-        shot.classList.remove('hidden');
+        shot.classList.remove('hidden', 'folded');
+        if (shot.scrollIntoView) shot.scrollIntoView({ block: 'start' });
       }
-      box.parentNode.insertBefore(shot, box);
       el.appendChild(h('div', { class: 'chips' }, [photoBtn, h('button', { class: 'opt', type: 'button', 'data-sb-lpastebtn': '1', text: '📋 הדבקת רשימה מוכנה', onclick: function () {
         pbox.classList.toggle('hidden'); if (!pbox.classList.contains('hidden')) ta.focus();
       } }), file]));
@@ -830,13 +936,31 @@
           } }));
         } else e.textContent = x.error === 'no_name' ? 'חסר שם.' : x.error === 'bad_phone' ? 'הטלפון לא תקין (אפשר להשאיר ריק).' : errText(x);
       }
+      /** לכל שורה: ישיבה / ר"מ / יישוב אחרי "כנ"ל" (ריק = כמו מעל; ביישוב רק ״). */
+      function resolved(rows) {
+        var lastY = ysel.value === '__new' ? { ynew: ynew.value.trim() } : { yid: ysel.value }, lastR = rav.value.trim(), lastT = '';
+        return rows.map(function (r) {
+          var v = val(r), o = { name: v.name, phone: v.phone };
+          if (r._force) o.force = true;
+          if (!st.more) return o;
+          if (v.yesh && !isDitto(v.yesh)) { var y = yMatch(v.yesh); lastY = y ? { yid: y.id } : { ynew: v.yesh }; }
+          if (v.rav && !isDitto(v.rav)) lastR = v.rav;
+          lastT = isDitto(v.town) ? lastT : v.town;
+          o.yid = lastY.yid || ''; o.ynew = lastY.ynew || ''; o.rav = lastR; o.town = lastT;
+          return o;
+        });
+      }
       function go(btn) {
-        var rows = rowsEls().filter(filled);
-        if (!rows.length) { U.toast(ERR.no_rows); return; }
+        var all = rowsEls().filter(filled);
+        var rows = all.filter(function (r) { return !skipped(r); });
+        var skipN = all.length - rows.length;
+        if (!rows.length) { U.toast(skipN ? 'כל הבחורים ברשימה הזו כבר קיימים.' : ERR.no_rows); return; }
         if (ysel.value === '__new' && !ynew.value.trim()) { U.toast('כותבים את שם הישיבה החדשה.'); ynew.focus(); return; }
-        var req = { kind: 'boys', kindOf: st.kind, src: st.src, rav: rav.value, rows: rows.map(function (r) { var v = val(r); if (r._force) v.force = true; return v; }) };
+        var res0 = resolved(all), send = [];
+        all.forEach(function (r, i) { if (!skipped(r)) send.push(res0[i]); });
+        var req = { kind: 'boys', kindOf: st.kind, src: st.src, rav: rav.value, rows: send };
         if (ysel.value === '__new') req.ynew = ynew.value; else req.yid = ysel.value;
-        var yn = ysel.value === '__new' ? ynew.value.trim() : yName(ysel.value);
+        var yn = st.more ? '' : ysel.value === '__new' ? ynew.value.trim() : yName(ysel.value);
         save(req, btn, null, { raw: true, close: false }).then(function (r) {
           if (!r) return;
           if (r.ok === false) { U.toast(errText(r)); return; }
@@ -848,15 +972,16 @@
             else if (x.error) { bad++; showErr(R, x); }
             else R.remove();
           });
-          if (ysel.value === '__new' && newY) drawY(newY); // הישיבה החדשה נוצרה – מעכשיו היא ברשימה
-          if (!bad) { U.closeSheet(); U.toast('נוספו ' + (okN === 1 ? 'בחור אחד' : okN + ' בחורים') + (yn ? ' מ' + yn : '') + ' ✓'); return; }
+          if (ysel.value === '__new' && newY && !st.more) drawY(newY); // הישיבה החדשה נוצרה – מעכשיו היא ברשימה
+          var skipTxt = skipN ? ' · ' + (skipN === 1 ? 'אחד כבר היה ברשימה' : skipN + ' כבר היו ברשימה') : '';
+          if (!bad) { U.closeSheet(); U.toast('נוספו ' + (okN === 1 ? 'בחור אחד' : okN + ' בחורים') + (yn ? ' מ' + yn : '') + skipTxt + ' ✓'); return; }
           refresh();
           U.toast((okN ? 'נשמרו ' + okN + ' ✓ · ' : '') + (bad === 1 ? 'שורה אחת צריכה' : bad + ' שורות צריכות') + ' תיקון (מסומן באדום)');
         });
       }
       saveBtn = h('button', { class: 'btn', type: 'button', 'data-sb-lsave': '1', text: 'שמירה', onclick: function (e) { go(e.currentTarget); } });
       el.appendChild(h('div', { class: 'actions' }, [saveBtn]));
-      el.appendChild(h('p', { class: 'small', text: 'בלי טלפון? אפשר לשמור רק שם, והבחור יסומן "☎ חסר טלפון". יישוב, ⭐ והערות – בכרטיס של כל בחור.' }));
+      el.appendChild(h('p', { class: 'small', text: 'בלי טלפון? אפשר לשמור רק שם, והבחור יסומן "☎ חסר טלפון". ⭐ והערות – בכרטיס של כל בחור.' }));
       refresh();
     };
   }
@@ -1133,11 +1258,22 @@
     '.sb-lone{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
     '.sb-lrows{display:flex;flex-direction:column;gap:6px}',
     '.sb-lrow{display:grid;grid-template-columns:1.6em 1fr 8.6em 2.2em;gap:6px;align-items:center}',
+    '.sb-lrows.more .sb-lrow{border-bottom:1px solid var(--line);padding-bottom:8px}',
+    '.sb-lmore2{display:none;grid-column:2 / 4;grid-template-columns:1.2fr 1fr 1fr;gap:6px}.sb-lrows.more .sb-lmore2{display:grid}',
+    '.sb-lmore2 input{font-size:14px !important;padding:7px 8px !important;min-height:38px}',
+    '.sb-lyw{position:relative;min-width:0}.sb-lyh{display:block;font-size:12px;line-height:1.2;margin-top:2px;color:var(--muted)}.sb-lyh.ok{color:#1b5e20}.sb-lyh.new{color:var(--warn)}',
+    '.sb-linfo{grid-column:2 / 4;font-size:14px;color:#1b5e20;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sb-linfo.hidden{display:none}.sb-linfo .opt{font-size:13px;min-height:32px;padding:3px 10px}',
+    '.sb-lrow.exists:not(.forced) input{opacity:.55}',
+    'input.sb-lchk{border-color:var(--warn) !important;background:var(--warn-bg) !important}',
+    '.sb-lhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.sb-lhead .sb-h3{margin-bottom:6px}.sb-lhead .opt{font-size:13px;min-height:34px;padding:4px 10px}',
+    '.sb-lmh{margin:0 0 6px}',
     '.sb-lx{border:0;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;min-height:40px;padding:0}',
     '.sb-lph input{background:#fffbea}',
-    '.sb-lshot{margin:6px 0 10px}.sb-lshot-h{margin-bottom:4px}',
-    '.sb-lshot img{display:block;max-width:100%;max-height:260px;border-radius:10px;border:1.5px solid var(--line);cursor:zoom-in}',
-    '.sb-lshot img.big{max-height:none;cursor:zoom-out}',
+    '.sb-lshot{position:sticky;top:0;z-index:3;background:var(--card);margin:4px 0 10px;padding:6px 0;border-bottom:1.5px solid var(--line)}',
+    '.sb-lshot-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}.sb-lshot-bar .small{flex:1}.sb-lshot-bar .opt{font-size:13px;min-height:32px;padding:3px 10px}',
+    '.sb-lpan{max-height:30vh;overflow:auto;border-radius:10px;border:1.5px solid var(--line);-webkit-overflow-scrolling:touch}',
+    '.sb-lpan img{display:block;width:100%;cursor:zoom-in}.sb-lpan img.zoom{width:260%;max-width:none;cursor:zoom-out}',
+    '.sb-lshot.folded .sb-lpan,.sb-lshot.folded .sb-lraw{display:none}',
     '.sb-lraw{margin-top:4px}.sb-lraw .small{white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:6px 10px;margin-top:4px}',
     '.sb-lrow input{min-width:0;width:100%;box-sizing:border-box}',
     '.sb-lnum{color:var(--muted);font-size:14px;text-align:center}',
