@@ -56,7 +56,10 @@
     no_seed: 'אין נתונים לייבוא.',
     seed_done: 'הנתונים האלה כבר יובאו.',
     seed_changed: 'נתוני הייבוא השתנו בינתיים. פתחו שוב את הסיכום.',
-    no_rows: 'עוד לא נכתב אף בחור.'
+    no_rows: 'עוד לא נכתב אף בחור.',
+    bad_image: 'התמונה לא תקינה. נסו לצלם שוב.',
+    ocr_failed: 'קריאת הצילום נכשלה. נסו שוב בעוד רגע, או הקלידו.',
+    ocr_empty: 'לא נמצא טקסט בצילום. נסו צילום ברור יותר: ישר, מקרוב ובאור טוב.'
   };
   function errText(r) { return ERR[r && r.error] || U.errText(r); }
 
@@ -669,6 +672,28 @@
       return name || phone ? { name: name, phone: phone } : null;
     }).filter(function (x) { return x; });
   }
+  /** הטקסט שנקרא מצילום הדף → [{name, phone}]. שורה עם שם וטלפון – בחור.
+   * כשהטבלה נקראה טור אחרי טור (קודם כל השמות, אחר כך כל הטלפונים) – מצמידים לפי הסדר. גיא בודק מול התמונה ומתקן. */
+  function ocrRows(text) {
+    var PH = /(^|[^\d+])((?:\+?972[\- ]?|0)\d{1,2}(?:[\- .–]?\d){7})/g;
+    var HEAD = /^(שם|שמות|שם מלא|שם ומשפחה|טלפון|טל|פלאפון|נייד|ישיבה|יישוב|עיר|כיתה|מס|מספר)[\s'".:]*$/;
+    var pairs = [], names = [], phones = [];
+    String(text || '').split(/\n/).forEach(function (line) {
+      line = line.replace(/^\s*\d{1,3}[.)]\s+/, '').trim();
+      if (!line) return;
+      var ph = [], m;
+      PH.lastIndex = 0;
+      while ((m = PH.exec(line))) ph.push(m[2].trim());
+      var rest = line.replace(PH, function (a, pre) { return pre + ' '; }).replace(/[\t,;|:\-–_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      var nm = /[א-ת].*[א-ת]/.test(rest) && !HEAD.test(rest) ? rest : '';
+      if (nm && ph.length === 1) pairs.push({ name: nm, phone: ph[0] });
+      else { if (nm) names.push(nm); ph.forEach(function (p) { phones.push(p); }); }
+    });
+    // מצמידים מהסוף: שורת כותרת בראש הדף ("רשימה מישיבת…") לא מזיזה את כל השמות
+    var n = Math.max(names.length, phones.length), dn = n - names.length, dp = n - phones.length;
+    for (var i = 0; i < n; i++) pairs.push({ name: names[i - dn] || '', phone: phones[i - dp] || '' });
+    return pairs;
+  }
   /** רשימת בחורים מאותה ישיבה: הישיבה, הסוג, המקור והר"מ – פעם אחת; ואז שם וטלפון לכל בחור. */
   function listSheet() {
     return function (el) {
@@ -712,13 +737,16 @@
         all.forEach(function (r, i) { r.querySelector('.sb-lnum').textContent = (i + 1) + '.'; });
         if (!all.length || filled(all[all.length - 1])) addRow();
         var n = rowsEls().filter(filled).length;
-        if (saveBtn) saveBtn.textContent = n ? 'שמירת ' + (n === 1 ? 'בחור אחד' : n + ' בחורים') : 'שמירה';
+        var fromPh = rowsEls().some(function (r) { return r.classList.contains('sb-lph') && filled(r); });
+        if (saveBtn) saveBtn.textContent = n ? (fromPh ? 'אישור ושמירת ' : 'שמירת ') + (n === 1 ? 'בחור אחד' : n + ' בחורים') : 'שמירה';
       }
-      function addRow(v) {
+      function addRow(v, fromPhoto) {
         v = v || {};
         var nm = h('input', { type: 'text', value: v.name || '', placeholder: 'שם', 'data-sb-lname': '1', autocomplete: 'off', enterkeyhint: 'next' });
         var ph = h('input', { type: 'tel', class: 'ltr', value: v.phone || '', placeholder: 'טלפון', 'data-sb-lphone': '1', autocomplete: 'off', enterkeyhint: 'next' });
-        var r = h('div', { class: 'sb-lrow' }, [h('span', { class: 'sb-lnum' }), nm, ph, h('div', { class: 'sb-lerr hidden' })]);
+        var r = h('div', { class: 'sb-lrow' + (fromPhoto ? ' sb-lph' : '') }, [h('span', { class: 'sb-lnum' }), nm, ph,
+          h('button', { class: 'sb-lx', type: 'button', 'data-sb-lx': '1', 'aria-label': 'מחיקת השורה', title: 'מחיקת השורה', text: '✕', onclick: function () { r.remove(); refresh(); } }),
+          h('div', { class: 'sb-lerr hidden' })]);
         [nm, ph].forEach(function (inp) {
           inp.addEventListener('input', function () { r.classList.remove('bad'); refresh(); });
           inp.addEventListener('keydown', function (e) { // Enter = לשדה הבא
@@ -742,18 +770,52 @@
         h('button', { class: 'btn secondary', type: 'button', 'data-sb-lsplit': '1', text: 'פיזור לשורות', onclick: function () {
           var L = parseLines(ta.value);
           if (!L.length) { U.toast('לא נמצאו שורות.'); return; }
-          var empty = rowsEls().filter(function (r) { return !filled(r); });
-          empty.forEach(function (r) { r.remove(); });
-          L.forEach(function (v) { addRow(v); });
+          putRows(L, false);
           ta.value = '';
           pbox.classList.add('hidden');
-          refresh();
           U.toast((L.length === 1 ? 'שורה אחת' : L.length + ' שורות') + ' – בודקים ושומרים');
         } })
       ])]);
-      el.appendChild(h('div', { class: 'chips' }, [h('button', { class: 'opt', type: 'button', 'data-sb-lpastebtn': '1', text: '📋 הדבקת רשימה מוכנה', onclick: function () {
+      function putRows(L, fromPhoto) {
+        rowsEls().filter(function (r) { return !filled(r); }).forEach(function (r) { r.remove(); });
+        L.forEach(function (v) { addRow(v, fromPhoto); });
+        refresh();
+      }
+
+      // צילום דף בכתב יד: Drive קורא את הטקסט, השורות מתמלאות, וגיא בודק מול התמונה לפני השמירה
+      var file = h('input', { type: 'file', accept: 'image/*', class: 'hidden', 'data-sb-lfile': '1' });
+      var photoBtn = h('button', { class: 'opt', type: 'button', 'data-sb-lphoto': '1', text: '📷 צילום דף בכתב יד', onclick: function () { file.click(); } });
+      var shot = h('div', { class: 'sb-lshot hidden', 'data-sb-lshot': '1' });
+      file.addEventListener('change', function () {
+        var fl = file.files && file.files[0];
+        if (!fl) return;
+        U.busy(photoBtn, true, '📷 קורא את הדף… (כ-10 שניות)');
+        shrink(fl, 2000).then(function (url) {
+          file.value = '';
+          return U.api('shabushOcr', { img: url.split(',')[1] }, 90000).then(function (r) {
+            U.busy(photoBtn, false);
+            if (!r.ok) { if (r.error === 'auth') { U.lostLogin(); return; } U.toast(errText(r)); return; }
+            var L = ocrRows(r.text);
+            showShot(url, r.text);
+            if (!L.length) { U.toast('לא זוהו שמות או טלפונים בצילום. אפשר לנסות צילום ברור יותר, או להקליד.'); return; }
+            putRows(L, true);
+            U.toast((L.length === 1 ? 'נקלטה שורה אחת' : 'נקלטו ' + L.length + ' שורות') + ' – בודקים מול התמונה, מתקנים ושומרים');
+          });
+        }).catch(function () { file.value = ''; U.busy(photoBtn, false); U.toast('לא הצלחתי לקרוא את התמונה.'); });
+      });
+      function showShot(url, text) {
+        shot.textContent = '';
+        var img = h('img', { src: url, alt: 'הדף שצולם', 'data-sb-limg': '1' });
+        img.onclick = function () { img.classList.toggle('big'); };
+        shot.appendChild(h('div', { class: 'small sb-lshot-h', text: '📷 הדף שצולם – בודקים שכל שם וטלפון נקלטו נכון (לחיצה על התמונה מגדילה)' }));
+        shot.appendChild(img);
+        shot.appendChild(h('details', { class: 'sb-lraw' }, [h('summary', { text: 'הטקסט שנקרא מהדף' }), h('div', { class: 'small', text: text })]));
+        shot.classList.remove('hidden');
+      }
+      box.parentNode.insertBefore(shot, box);
+      el.appendChild(h('div', { class: 'chips' }, [photoBtn, h('button', { class: 'opt', type: 'button', 'data-sb-lpastebtn': '1', text: '📋 הדבקת רשימה מוכנה', onclick: function () {
         pbox.classList.toggle('hidden'); if (!pbox.classList.contains('hidden')) ta.focus();
-      } })]));
+      } }), file]));
       el.appendChild(pbox);
 
       function showErr(r, x) {
@@ -1070,11 +1132,17 @@
     '.sb-tag{background:var(--bg);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--muted)}',
     '.sb-lone{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
     '.sb-lrows{display:flex;flex-direction:column;gap:6px}',
-    '.sb-lrow{display:grid;grid-template-columns:1.6em 1fr 9.5em;gap:6px;align-items:center}',
+    '.sb-lrow{display:grid;grid-template-columns:1.6em 1fr 8.6em 2.2em;gap:6px;align-items:center}',
+    '.sb-lx{border:0;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;min-height:40px;padding:0}',
+    '.sb-lph input{background:#fffbea}',
+    '.sb-lshot{margin:6px 0 10px}.sb-lshot-h{margin-bottom:4px}',
+    '.sb-lshot img{display:block;max-width:100%;max-height:260px;border-radius:10px;border:1.5px solid var(--line);cursor:zoom-in}',
+    '.sb-lshot img.big{max-height:none;cursor:zoom-out}',
+    '.sb-lraw{margin-top:4px}.sb-lraw .small{white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:6px 10px;margin-top:4px}',
     '.sb-lrow input{min-width:0;width:100%;box-sizing:border-box}',
     '.sb-lnum{color:var(--muted);font-size:14px;text-align:center}',
     '.sb-lrow.bad input{border-color:var(--bad)}',
-    '.sb-lerr{grid-column:2 / -1;color:var(--bad);font-size:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sb-lerr.hidden{display:none}',
+    '.sb-lerr{grid-column:2 / 4;color:var(--bad);font-size:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sb-lerr.hidden{display:none}',
     '.sb-lerr .opt{font-size:13px;min-height:32px;padding:3px 10px}',
     '.sb-lpaste{margin-top:6px}',
     '.sb-stages{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}',
