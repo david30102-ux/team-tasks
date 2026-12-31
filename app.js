@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.24.0';
+  var APP_VERSION = '2.25.0';
   var API_LEVEL = 2;
   var CFG = self.APP_CONFIG || {};
   var SERVER = CFG.serverUrl || '';
@@ -305,6 +305,7 @@
     bad_phone: 'מספר הטלפון לא תקין.',
     phone_taken: 'מספר הטלפון הזה כבר רשום אצל עובד אחר.',
     bad_login: 'מספר הטלפון או הקוד האישי לא נכונים.',
+    sb_only: 'בחשבון הזה עובדים רק על המשימות שלך ועל השבושים.',
     pin_locked: 'הכניסה נעולה אחרי 5 ניסיונות שגויים. בקשו מהמנהל קוד הזמנה חדש.',
     forbidden: 'אין לכם הרשאה לפעולה הזו.',
     not_found: 'המשימה לא נמצאה. ייתכן שנמחקה.',
@@ -748,10 +749,10 @@
     $('who').textContent = S.me.name;
     var sc = isScoped();
     document.body.classList.toggle('scoped', sc);
-    $('btnNotes').classList.toggle('hidden', sc);
+    $('btnNotes').classList.toggle('hidden', sc || sbOnly());
     $('btnNotes').classList.toggle('on', S.tab === 'notes');
     $('btnNotes').setAttribute('aria-pressed', S.tab === 'notes' ? 'true' : 'false');
-    $('btnProj').classList.toggle('hidden', sc);
+    $('btnProj').classList.toggle('hidden', sc || sbOnly());
     $('btnProj').classList.toggle('on', S.tab === 'projects');
     $('btnProj').setAttribute('aria-pressed', S.tab === 'projects' ? 'true' : 'false');
     document.querySelector('.top .brandname').textContent = sc ? 'ניקיון' : 'משימות';
@@ -762,6 +763,8 @@
     refreshSheet();
   }
   function isScoped() { return !!(S.me && S.me.scope) && !!window.CLEAN; }
+  /** "שבושים בלבד" (31.12): רק "שלי" ו"שבושים". בלי מתן משימות לאחרים, פרויקטים, פתקים והיסטוריה. השרת אוכף. */
+  function sbOnly() { return !!(S.me && S.me.sbOnly); }
 
   function renderSync() {
     var el = $('syncState');
@@ -795,7 +798,8 @@
     if (S.me.cleanAdmin && window.CLEAN) { var cb = CLEAN.badge(); tabs.push(['clean', cb ? '🧹' : '🧹 ניקיון', cb]); } // עם בקשות שמחכות: רק הסמל והמונה, כדי שהמספר לא ייחתך
     if (S.me.shabush && window.SHABUSH) tabs.push(['shabush', '🎯 שבושים', 0]); // גיוס בחורים (shabush.js)
     tabs.push(['history', 'היסטוריה', 0]);
-    if (S.tab !== 'notes' && S.tab !== 'projects' && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים ופרויקטים: נפתחים מהכפתורים למעלה
+    if (sbOnly()) tabs = tabs.filter(function (t) { return t[0] === 'mine' || t[0] === 'shabush'; });
+    if ((sbOnly() || (S.tab !== 'notes' && S.tab !== 'projects')) && !tabs.some(function (t) { return t[0] === S.tab; })) S.tab = 'mine'; // פתקים ופרויקטים: נפתחים מהכפתורים למעלה
     var nav = $('tabs');
     nav.textContent = '';
     nav.classList.toggle('many', tabs.length > 4);
@@ -2948,7 +2952,7 @@
       } else if (t.status === 'cancelled' && canEdit) {
         btn('secondary', 'שחזור המשימה', function () { queue({ type: 'reopen', id: id }); toast('המשימה שוחזרה'); });
       }
-      if ((t.status === 'rejected' || t.status === 'returned') && canEdit) {
+      if ((t.status === 'rejected' || t.status === 'returned') && canEdit && !sbOnly()) {
         btn('', '↪ להעביר / לשלוח שוב', function () { openSheet(assignSheet(id)); });
         btn('secondary', 'לקחת לעצמי', function () { queue({ type: 'update', id: id, fields: { assigneeId: me } }); toast('המשימה עברה אליך'); });
       }
@@ -3589,7 +3593,7 @@
 
       var sel = h('select', { 'aria-label': 'למי' });
       sel.appendChild(h('option', { value: S.me.id, text: 'לעצמי' }));
-      V.users.filter(function (u) { return u.active && u.id !== S.me.id; }).sort(byName).forEach(function (u) {
+      V.users.filter(function (u) { return u.active && u.id !== S.me.id && !sbOnly(); }).sort(byName).forEach(function (u) { // "שבושים בלבד": רק לעצמי
         sel.appendChild(h('option', { value: u.id, text: u.name }));
       });
       var assignee = t ? t.assigneeId : (preset.assigneeId && user(preset.assigneeId) ? preset.assigneeId : parent && user(parent.assigneeId) ? parent.assigneeId : S.me.id);
@@ -3673,7 +3677,7 @@
       el.appendChild(laterBox);
       // 🗂️ פרויקט (לא חובה): רק פרויקט שלי או ששותף איתי. צעד שייך לפרויקט של המשימה הראשית.
       var projSel = null, hideCb = null, hideRow = null;
-      var canProj = !isStep && (!t || !t.projectId || !!proj(t.projectId)) && (myProjects().length > 0 || !!(t && t.projectId));
+      var canProj = !sbOnly() && !isStep && (!t || !t.projectId || !!proj(t.projectId)) && (myProjects().length > 0 || !!(t && t.projectId));
       if (canProj) {
         projSel = h('select', { 'aria-label': 'פרויקט', class: 'proj-sel' });
         projSel.appendChild(h('option', { value: '', text: 'בלי פרויקט' }));

@@ -745,17 +745,23 @@
       if (isMgr() && D().users) {
         el.appendChild(h('h3', { class: 'sb-h3', text: 'מי רואה את לשונית השבושים' }));
         el.appendChild(h('p', { class: 'small', text: 'מנהלים רואים תמיד. כאן מוסיפים עובדים (למשל אחראי השבושים).' }));
+        // "שבושים בלבד": העובד רואה רק את "שלי" ואת "שבושים", ולא נותן משימות לאחרים (בלי פרויקטים, פתקים והיסטוריה)
         var boxes = D().users.map(function (u) {
           var cb = h('input', { type: 'checkbox', 'data-sb-user': u.id }); cb.checked = !!u.on;
-          return h('label', { class: 'check-row' }, [cb, h('span', { text: u.name })]);
+          var oc = h('input', { type: 'checkbox', 'data-sb-only': u.id }); oc.checked = !!u.only; oc.disabled = !u.on;
+          var orow = h('label', { class: 'check-row sb-only-row' + (u.on ? '' : ' off') }, [oc, h('span', { text: '🔒 שבושים בלבד: רק "שלי" ו"שבושים", בלי מתן משימות לאחרים' })]);
+          cb.addEventListener('change', function () { oc.disabled = !cb.checked; if (!cb.checked) oc.checked = false; orow.classList.toggle('off', !cb.checked); });
+          return h('div', { class: 'sb-user' }, [h('label', { class: 'check-row' }, [cb, h('span', { text: u.name })]), orow]);
         });
         el.appendChild(h('div', {}, boxes));
         el.appendChild(h('div', { class: 'actions' }, [h('button', { class: 'btn', type: 'button', 'data-sb-userssave': '1', text: 'שמירת ההרשאות', onclick: function (e) {
           var ids = [];
+          var only = [];
           el.querySelectorAll('[data-sb-user]').forEach(function (c) { if (c.checked) ids.push(c.getAttribute('data-sb-user')); });
+          el.querySelectorAll('[data-sb-only]').forEach(function (c) { if (c.checked && !c.disabled) only.push(c.getAttribute('data-sb-only')); });
           var btn = e.currentTarget;
           U.busy(btn, true, 'שומר…');
-          U.api('shabushUsers', { ids: ids }).then(function (r) {
+          U.api('shabushUsers', { ids: ids, only: only }).then(function (r) {
             U.busy(btn, false);
             if (!r.ok) { if (r.error === 'auth') { U.lostLogin(); return; } U.toast(errText(r)); return; }
             setData(r); U.toast('ההרשאות נשמרו ✓'); rerender();
@@ -862,6 +868,7 @@
     '.sb-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}',
     '.sb-log li{display:flex;gap:10px;align-items:flex-start;background:var(--bg);border-radius:10px;padding:8px 10px}',
     '.sb-lic{flex:none;width:22px;text-align:center}',
+    '.sb-user{border-bottom:1px solid var(--line);padding:2px 0 6px}.sb-only-row{margin-inline-start:30px;font-size:14px}.sb-only-row.off{opacity:.45}',
     '.sb-ta{width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1.5px solid var(--line);border-radius:12px;font-family:inherit}',
     '.sb-date{font-size:16px;padding:8px;border:1.5px solid var(--line);border-radius:10px}',
     '.sb-tpls{display:flex;flex-direction:column;gap:8px}',
