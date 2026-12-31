@@ -9,7 +9,7 @@
   var U = null, h = null;
   var B = {
     data: null, loading: false, loadP: null, err: '', net: 'ok', lastLoad: 0,
-    f: { stage: '', yid: '', region: '', kind: '', star: false, nophone: false, dropped: false, sort: 'stage' },
+    f: { grp: 'main', cum: '', stage: '', yid: '', region: '', kind: '', star: false, nophone: false, dropped: false, sort: 'stage' },
     q: '', selMode: false, sel: {}, photos: {}, listEl: null, showF: false
   };
 
@@ -25,6 +25,14 @@
     ['elsewhere', 'סגר במקום אחר'], ['notint', 'לא מעוניין'], ['noexplain', 'לא רצה להסביר'], ['other', 'אחר']
   ];
   var KINDS = [['12', 'שמיניסט'], ['11', 'שביעיסט'], ['old', 'מבוגר יותר']];
+  // שתי קבוצות נפרדות בכל הספירות: שמיניסטים (עם השביעיסטים, ועם מי שעוד לא צוין לו סוג) – זה המעקב העיקרי; ושיעורים אחרים.
+  var GRP = [['main', '🎓 שמיניסטים'], ['old', 'שיעורים אחרים']];
+  // מצטבר: מי שהגיע לשלב אי פעם – גם אם ירד מהרשימה אחר כך. כל מי שהתקבל היה בשבוש, וכל מי שנרשם התקבל.
+  var CUM = [['visited', 'היו בשבוש'], ['accepted', 'התקבלו'], ['registered', 'נרשמו'], ['started', 'התחילו ללמוד']];
+  var CUM_ST = {
+    visited: ['visited', 'accepted', 'rejected', 'incomplete', 'letter', 'registered', 'started'],
+    accepted: ['accepted', 'letter', 'registered', 'started'], registered: ['registered', 'started'], started: ['started']
+  };
   var SOURCES = [['visit', 'ביקור בישיבה'], ['fair', 'יריד / יום ישיבות'], ['friend', 'חבר או בוגר'], ['rabbi', 'הרב שלו המליץ'], ['self', 'פנה לבד'], ['other', 'אחר']];
   var REGIONS = [['center', 'מרכז ושפלה'], ['jerusalem', 'ירושלים ובית שמש'], ['south', 'דרום'], ['binyamin', 'בנימין, שומרון ויהודה'], ['north', 'שרון וצפון']];
   var TYPES = [['tichonit', 'תיכונית'], ['ketana', 'ישיבה קטנה'], ['other', 'אחר']];
@@ -47,7 +55,8 @@
     bad_type: 'אפשר להעלות רק תמונה.',
     no_seed: 'אין נתונים לייבוא.',
     seed_done: 'הנתונים האלה כבר יובאו.',
-    seed_changed: 'נתוני הייבוא השתנו בינתיים. פתחו שוב את הסיכום.'
+    seed_changed: 'נתוני הייבוא השתנו בינתיים. פתחו שוב את הסיכום.',
+    no_rows: 'עוד לא נכתב אף בחור.'
   };
   function errText(r) { return ERR[r && r.error] || U.errText(r); }
 
@@ -57,6 +66,8 @@
     B.data = U.sget('sbData', null);
     var f = U.sget('sbFilter', null);
     if (f) Object.keys(B.f).forEach(function (k) { if (f[k] !== undefined) B.f[k] = f[k]; });
+    if (B.f.kind === 'old') { B.f.grp = 'old'; B.f.kind = ''; } // סינון ישן לפי סוג
+    if (B.f.grp !== 'old') B.f.grp = 'main';
     var st = document.createElement('style');
     st.textContent = CSS;
     document.head.appendChild(st);
@@ -104,8 +115,10 @@
       B.loading = false;
       B.lastLoad = Date.now();
       var was = B.err + '|' + B.net, changed = false;
-      if (r.ok) { B.err = ''; B.net = 'ok'; changed = setData(r); }
-      if (r.ok && r.formN) U.toast('📝 מטופס ההגעה: ' + (r.formN === 1 ? 'בחור אחד סומן' : r.formN + ' בחורים סומנו') + ' "היה בשבוש"');
+      if (r.ok) {
+        B.err = ''; B.net = 'ok'; changed = setData(r);
+        if (r.formN) U.toast('📝 מטופס ההגעה: ' + (r.formN === 1 ? 'בחור אחד סומן' : r.formN + ' בחורים סומנו') + ' "היה בשבוש"');
+      }
       else if (r.error === 'auth') { U.lostLogin(); return; }
       else if (r.error === 'network') B.net = 'off';
       else B.err = r.error;
@@ -174,16 +187,20 @@
     return h('span', { class: 'sb-st sb-s-' + b.stage, text: STAGE_HE[b.stage] || b.stage });
   }
   function isMgr() { return !!U.S.me && U.S.me.role === 'manager'; }
+  function grpOf(b) { return b.kind === 'old' ? 'old' : 'main'; }
+  function cumHas(b, c) { return (c === 'visited' && !!b.visit) || CUM_ST[c].indexOf(b.stage) >= 0; }
 
   // ================================================================ סינון ומיון
   function shownBoys() {
     var f = B.f, q = B.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
     var list = D().boys.filter(function (b) {
-      if (!!b.drop !== !!f.dropped) return false;
+      if (!q && grpOf(b) !== f.grp) return false; // בחיפוש – בשתי הקבוצות
+      if (f.cum) { if (!cumHas(b, f.cum)) return false; } // מצטבר: כולל מי שירד
+      else if (!!b.drop !== !!f.dropped) return false;
       if (f.stage && b.stage !== f.stage) return false;
       if (f.yid && b.yid !== f.yid) return false;
       if (f.region) { var y = yesh(b.yid); if (!y || y.region !== f.region) return false; }
-      if (f.kind && b.kind !== f.kind) return false;
+      if (f.kind && (f.kind === 'none' ? !!b.kind : b.kind !== f.kind)) return false;
       if (f.star && !b.star) return false;
       if (f.nophone && b.phone) return false;
       if (q) {
@@ -206,7 +223,6 @@
     });
     return list;
   }
-  function filtersOn() { var f = B.f; return !!(f.stage || f.yid || f.region || f.kind || f.star || f.nophone || f.dropped); }
 
   // ================================================================ המסך
   /** q = מה שהוקלד בתיבת החיפוש של האפליקציה (היא מחוץ למסך, כך שהמקלדת לא נסגרת). */
@@ -214,13 +230,14 @@
     B.q = q || '';
     if (!B.loading && (!B.lastLoad || Date.now() - B.lastLoad > 60000)) load(); // נכנסים ללשונית: טוענים מחדש (לכל היותר פעם בדקה)
     var d = D();
-    var live = d.boys.filter(function (b) { return !b.drop; });
+    var gb = d.boys.filter(function (b) { return grpOf(b) === B.f.grp; });
+    var live = gb.filter(function (b) { return !b.drop; });
     el.appendChild(h('div', { class: 'worker-head sb-head' }, [
       h('div', { class: 'sb-title-row' }, [
         h('div', { class: 'wh-title', text: '🎯 שבושים' }),
         h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sb-settings': '1', text: '⚙ הגדרות', onclick: function () { U.openSheet(settingsSheet()); } })
       ]),
-      h('div', { class: 'small', text: B.data ? live.length + ' בחורים ברשימה' + (d.boys.length > live.length ? ' · ' + (d.boys.length - live.length) + ' ירדו' : '') + ' · ⭐ ' + live.filter(function (b) { return b.star; }).length : '' })
+      h('div', { class: 'small', text: B.data ? (B.f.grp === 'old' ? 'שיעורים אחרים: ' : '') + live.length + ' בחורים ברשימה' + (gb.length > live.length ? ' · ' + (gb.length - live.length) + ' ירדו' : '') + ' · ⭐ ' + live.filter(function (b) { return b.star; }).length : '' })
     ]));
     if (!B.data) {
       el.appendChild(h('div', { class: 'empty', text: B.err ? errText({ error: B.err }) : B.net === 'off' ? 'אין חיבור. נסו שוב כשיש רשת.' : 'טוען…' }));
@@ -235,12 +252,15 @@
       ]));
     }
 
-    // שלבים: כמה בכל שלב (לחיצה = סינון)
+    el.appendChild(grpSwitch());
+    el.appendChild(cumBox(gb));
+
+    // שלבים: כמה בכל שלב עכשיו (לחיצה = סינון)
     var counts = {};
     live.forEach(function (b) { counts[b.stage] = (counts[b.stage] || 0) + 1; });
     el.appendChild(h('div', { class: 'sb-stages' }, STAGES.filter(function (s) { return counts[s]; }).map(function (s) {
       return h('button', { class: 'sb-stc sb-s-' + s + (B.f.stage === s ? ' on' : ''), type: 'button', 'data-sb-stage': s, onclick: function () {
-        B.f.stage = B.f.stage === s ? '' : s; B.f.dropped = false; saveFilter(); rerender();
+        B.f.stage = B.f.stage === s ? '' : s; B.f.dropped = false; B.f.cum = ''; saveFilter(); rerender();
       } }, [h('b', { text: String(counts[s]) }), ' ' + STAGE_HE[s]]);
     })));
 
@@ -269,6 +289,35 @@
     drawList();
   }
 
+  /** מעבר בין הקבוצות. כל המספרים במסך – רק של הקבוצה שנבחרה. */
+  function grpSwitch() {
+    var n = { main: 0, old: 0 };
+    D().boys.forEach(function (b) { if (!b.drop) n[grpOf(b)]++; });
+    return h('div', { class: 'sb-grp', role: 'tablist' }, GRP.map(function (g) {
+      var on = B.f.grp === g[0];
+      return h('button', { class: 'sb-grpb' + (on ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', 'data-sb-grp': g[0], onclick: function () {
+        if (on) return;
+        B.f.grp = g[0]; B.f.stage = ''; B.f.cum = ''; B.f.kind = ''; B.sel = {}; saveFilter(); rerender();
+      } }, [g[1] + ' ', h('b', { text: String(n[g[0]]) })]);
+    }));
+  }
+  /** מצטבר עד היום, כולל מי שירד מהרשימה. לחיצה על מספר = הרשימה של מי שבו. */
+  function cumBox(gb) {
+    var tiles = [h('div', { class: 'sb-cum-t sb-cum-all', 'data-sb-cumn': 'all' }, [h('b', { text: String(gb.length) }), h('span', { text: 'נאספו' })])];
+    CUM.forEach(function (c) {
+      var n = gb.filter(function (b) { return cumHas(b, c[0]); }).length;
+      if (c[0] === 'started' && !n) return;
+      var on = B.f.cum === c[0];
+      tiles.push(h('button', { class: 'sb-cum-t' + (on ? ' on' : ''), type: 'button', 'data-sb-cum': c[0], 'aria-pressed': on ? 'true' : 'false', onclick: function () {
+        B.f.cum = on ? '' : c[0]; B.f.stage = ''; B.f.dropped = false; saveFilter(); rerender();
+      } }, [h('b', { text: String(n) }), h('span', { text: c[1] })]));
+    });
+    return h('div', { class: 'sb-cum' }, [
+      h('div', { class: 'small sb-cum-h', text: '📊 עד היום' + (B.f.grp === 'old' ? ' (שיעורים אחרים)' : '') + ' · כולל מי שירד מהרשימה' }),
+      h('div', { class: 'sb-cum-row' }, tiles)
+    ]);
+  }
+
   function filterBar() {
     var f = B.f, d = D();
     function sel(key, opts, first) {
@@ -280,17 +329,18 @@
       s.addEventListener('change', function () { f[key] = s.value; saveFilter(); rerender(); });
       return s;
     }
+    var kinds = f.grp === 'old' ? null : [['12', 'שמיניסט'], ['11', 'שביעיסט'], ['none', 'סוג לא צוין']];
     var ys = d.yeshivot.filter(function (y) { return d.boys.some(function (b) { return b.yid === y.id; }); })
       .sort(function (a, b) { return a.name.localeCompare(b.name, 'he'); }).map(function (y) { return [y.id, y.name]; });
     var sorts = [['stage', 'מיון: לפי שלב'], ['yeshiva', 'מיון: לפי ישיבה'], ['name', 'מיון: לפי שם'], ['new', 'מיון: חדשים קודם'], ['touch', 'מיון: הכי מזמן לא טופלו'], ['noans', 'מיון: הכי הרבה "לא ענה"']];
     var srt = h('select', { class: 'sb-sel', 'data-sb-sort': '1' }, sorts.map(function (o) { var a = { value: o[0], text: o[1] }; if (f.sort === o[0]) a.selected = true; return h('option', a); }));
     srt.addEventListener('change', function () { f.sort = srt.value; saveFilter(); rerender(); });
     function tog(key, text) {
-      return h('button', { class: 'opt' + (f[key] ? ' on' : ''), type: 'button', 'data-sb-tog': key, text: text, onclick: function () { f[key] = !f[key]; if (key === 'dropped') f.stage = ''; saveFilter(); rerender(); } });
+      return h('button', { class: 'opt' + (f[key] ? ' on' : ''), type: 'button', 'data-sb-tog': key, text: text, onclick: function () { f[key] = !f[key]; if (key === 'dropped') { f.stage = ''; f.cum = ''; } saveFilter(); rerender(); } });
     }
-    var nOn = ['stage', 'yid', 'region', 'kind', 'star', 'nophone', 'dropped'].filter(function (k) { return !!f[k]; }).length;
+    var nOn = ['cum', 'stage', 'yid', 'region', 'kind', 'star', 'nophone', 'dropped'].filter(function (k) { return !!f[k]; }).length;
     var clear = nOn ? h('button', { class: 'opt', type: 'button', 'data-sb-clear': '1', text: '✕ ניקוי סינון', onclick: function () {
-      f.stage = ''; f.yid = ''; f.region = ''; f.kind = ''; f.star = false; f.nophone = false; f.dropped = false; saveFilter(); rerender();
+      f.cum = ''; f.stage = ''; f.yid = ''; f.region = ''; f.kind = ''; f.star = false; f.nophone = false; f.dropped = false; saveFilter(); rerender();
     } }) : null;
     // סגור כברירת מחדל, כדי שהרשימה תתחיל גבוה במסך של הטלפון
     var head = h('div', { class: 'chips sb-fhead' }, [
@@ -302,7 +352,7 @@
     if (!B.showF) return h('div', { class: 'sb-fwrap' }, [head]);
     return h('div', { class: 'sb-fwrap' }, [
       head,
-      h('div', { class: 'sb-filters' }, [sel('yid', ys, 'כל הישיבות'), sel('region', REGIONS, 'כל האזורים'), sel('kind', KINDS, 'כל הסוגים'), srt]),
+      h('div', { class: 'sb-filters' }, [sel('yid', ys, 'כל הישיבות'), sel('region', REGIONS, 'כל האזורים'), kinds ? sel('kind', kinds, 'כל הסוגים') : null, srt]),
       h('div', { class: 'chips sb-togs' }, [tog('star', '⭐ מתאימים מאוד'), tog('nophone', '☎ בלי טלפון'), tog('dropped', '⬇ ירדו מהרשימה'), clear])
     ]);
   }
@@ -316,7 +366,7 @@
       el.appendChild(h('div', { class: 'empty', text: D().boys.length ? 'אין בחורים שמתאימים לסינון.' : 'עוד אין בחורים. מוסיפים בכפתור ＋ למטה.' }));
       return;
     }
-    el.appendChild(h('div', { class: 'small sb-count', text: list.length === 1 ? 'בחור אחד' : list.length + ' בחורים' }));
+    el.appendChild(h('div', { class: 'small sb-count', text: (list.length === 1 ? 'בחור אחד' : list.length + ' בחורים') + (B.f.cum ? ' · ' + label(CUM, B.f.cum) + ' (כולל מי שירד)' : '') }));
     var lastY = null;
     list.forEach(function (b) {
       if (B.f.sort === 'yeshiva') {
@@ -337,6 +387,7 @@
       sub ? h('div', { class: 'small', text: sub }) : null,
       h('div', { class: 'meta' }, [
         stageChip(b),
+        B.q.trim() && grpOf(b) !== B.f.grp ? h('span', { class: 'sb-tag', text: label(GRP, grpOf(b)).replace('🎓 ', '') }) : null,
         b.stage === 'scheduled' && b.sched ? h('span', { text: '📅 ' + dm(b.sched) }) : null,
         !b.phone ? h('span', { class: 'sb-warnc', text: '☎ חסר טלפון' }) : null,
         na ? h('span', { class: 'sb-na', text: '📵 ' + na }) : null
@@ -605,13 +656,154 @@
   }
 
   // ---------------------------------------------------------------- הוספה / עריכה
-  function add() { U.openSheet(editSheet(null)); }
+  function add() { U.openSheet(listSheet()); }
+  function defKind() { return B.f.grp === 'old' ? 'old' : '12'; }
+  /** "שם  050-1234567" בכל שורה (מהעתקה מוואטסאפ / אקסל / פתק) → [{name, phone}]. */
+  function parseLines(text) {
+    return String(text || '').split(/\r?\n/).map(function (line) {
+      line = line.replace(/^\s*\d{1,3}[.)]\s*/, '').trim(); // מספור בתחילת השורה
+      if (!line) return null;
+      var m = line.match(/(\+?972|0)[\d\s\-]{8,12}\d/);
+      var phone = m ? m[0].trim() : '';
+      var name = (m ? line.replace(m[0], ' ') : line).replace(/[\t,;|:\-–]+/g, ' ').replace(/\s+/g, ' ').trim();
+      return name || phone ? { name: name, phone: phone } : null;
+    }).filter(function (x) { return x; });
+  }
+  /** רשימת בחורים מאותה ישיבה: הישיבה, הסוג, המקור והר"מ – פעם אחת; ואז שם וטלפון לכל בחור. */
+  function listSheet() {
+    return function (el) {
+      var st = { kind: defKind(), src: 'visit' };
+      U.sheetHead(el, '📋 רשימת בחורים מישיבה');
+      el.appendChild(h('div', { class: 'sb-lone' }, [
+        h('span', { class: 'small', text: 'בוחרים פעם אחת את הישיבה, ואז שם וטלפון לכל בחור.' }),
+        h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sb-one': '1', text: '👤 בחור אחד עם כל הפרטים', onclick: function () {
+          U.replaceSheet(editSheet(null, { kind: st.kind, src: st.src, yid: ysel.value === '__new' ? '' : ysel.value, rav: rav.value }));
+        } })
+      ]));
+      var ysel = null;
+      var ywrap = h('div', {});
+      var ynew = h('input', { type: 'text', placeholder: 'שם הישיבה החדשה', class: 'hidden', 'data-sb-lynew': '1', autocomplete: 'off' });
+      function drawY(cur) {
+        var ys = D().yeshivot.slice().sort(function (a, c) { return a.name.localeCompare(c.name, 'he'); });
+        ysel = h('select', { class: 'sb-sel', 'data-sb-lyid': '1' }, [h('option', { value: '', text: 'בחירת ישיבה…' })].concat(ys.map(function (y) {
+          var a = { value: y.id, text: y.name }; if (cur === y.id) a.selected = true; return h('option', a);
+        })).concat([h('option', { value: '__new', text: '＋ ישיבה שלא ברשימה' })]));
+        ysel.addEventListener('change', function () { ynew.classList.toggle('hidden', ysel.value !== '__new'); if (ysel.value === '__new') ynew.focus(); });
+        ywrap.textContent = '';
+        ywrap.appendChild(ysel);
+        ywrap.appendChild(ynew);
+        ynew.classList.add('hidden');
+      }
+      drawY(B.f.yid || '');
+      el.appendChild(field('ישיבה', ywrap));
+      el.appendChild(field('סוג', chipsPick(KINDS, st.kind, function (v) { st.kind = v; }, 'data-sb-lkind')));
+      el.appendChild(field('מאיפה הגיעו אלינו', chipsPick(SOURCES, st.src, function (v) { st.src = v; }, 'data-sb-lsrc')));
+      var rav = h('input', { type: 'text', placeholder: 'שם הר"מ – לכל הרשימה (לא חובה)', 'data-sb-lrav': '1', autocomplete: 'off' });
+      el.appendChild(field('ר"מ', rav));
+
+      // הבחורים: שורה = שם + טלפון. כשכותבים בשורה האחרונה – נפתחת עוד אחת.
+      var box = h('div', { class: 'sb-lrows' });
+      var saveBtn = null;
+      function rowsEls() { return Array.prototype.slice.call(box.querySelectorAll('.sb-lrow')); }
+      function val(r) { return { name: r.querySelector('[data-sb-lname]').value.trim(), phone: r.querySelector('[data-sb-lphone]').value.trim() }; }
+      function filled(r) { var v = val(r); return !!(v.name || v.phone); }
+      function refresh() {
+        var all = rowsEls();
+        all.forEach(function (r, i) { r.querySelector('.sb-lnum').textContent = (i + 1) + '.'; });
+        if (!all.length || filled(all[all.length - 1])) addRow();
+        var n = rowsEls().filter(filled).length;
+        if (saveBtn) saveBtn.textContent = n ? 'שמירת ' + (n === 1 ? 'בחור אחד' : n + ' בחורים') : 'שמירה';
+      }
+      function addRow(v) {
+        v = v || {};
+        var nm = h('input', { type: 'text', value: v.name || '', placeholder: 'שם', 'data-sb-lname': '1', autocomplete: 'off', enterkeyhint: 'next' });
+        var ph = h('input', { type: 'tel', class: 'ltr', value: v.phone || '', placeholder: 'טלפון', 'data-sb-lphone': '1', autocomplete: 'off', enterkeyhint: 'next' });
+        var r = h('div', { class: 'sb-lrow' }, [h('span', { class: 'sb-lnum' }), nm, ph, h('div', { class: 'sb-lerr hidden' })]);
+        [nm, ph].forEach(function (inp) {
+          inp.addEventListener('input', function () { r.classList.remove('bad'); refresh(); });
+          inp.addEventListener('keydown', function (e) { // Enter = לשדה הבא
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            var all = Array.prototype.slice.call(box.querySelectorAll('input[type=text],input[type=tel]'));
+            var nx = all[all.indexOf(inp) + 1];
+            if (nx) nx.focus();
+          });
+        });
+        box.appendChild(r);
+        return r;
+      }
+      for (var i = 0; i < 4; i++) addRow();
+      el.appendChild(h('h3', { class: 'sb-h3', text: 'הבחורים' }));
+      el.appendChild(box);
+
+      // הדבקה של רשימה מוכנה (מוואטסאפ / אקסל): כל שורה – בחור
+      var ta = h('textarea', { rows: 5, class: 'sb-ta', placeholder: 'מדביקים כאן – בחור בכל שורה: שם וטלפון', 'data-sb-lpaste': '1' });
+      var pbox = h('div', { class: 'hidden sb-lpaste' }, [ta, h('div', { class: 'actions' }, [
+        h('button', { class: 'btn secondary', type: 'button', 'data-sb-lsplit': '1', text: 'פיזור לשורות', onclick: function () {
+          var L = parseLines(ta.value);
+          if (!L.length) { U.toast('לא נמצאו שורות.'); return; }
+          var empty = rowsEls().filter(function (r) { return !filled(r); });
+          empty.forEach(function (r) { r.remove(); });
+          L.forEach(function (v) { addRow(v); });
+          ta.value = '';
+          pbox.classList.add('hidden');
+          refresh();
+          U.toast((L.length === 1 ? 'שורה אחת' : L.length + ' שורות') + ' – בודקים ושומרים');
+        } })
+      ])]);
+      el.appendChild(h('div', { class: 'chips' }, [h('button', { class: 'opt', type: 'button', 'data-sb-lpastebtn': '1', text: '📋 הדבקת רשימה מוכנה', onclick: function () {
+        pbox.classList.toggle('hidden'); if (!pbox.classList.contains('hidden')) ta.focus();
+      } })]));
+      el.appendChild(pbox);
+
+      function showErr(r, x) {
+        var e = r.querySelector('.sb-lerr');
+        e.textContent = '';
+        r.classList.add('bad');
+        e.classList.remove('hidden');
+        if (x.error === 'dup_phone') {
+          e.appendChild(h('span', { text: 'הטלפון כבר קיים: ' + (x.dupName || '') + '. ' }));
+          e.appendChild(h('button', { class: 'opt', type: 'button', 'data-sb-lforce': '1', text: 'לשמור בכל זאת', onclick: function (ev) {
+            r._force = true; ev.currentTarget.classList.add('on'); ev.currentTarget.textContent = '✓ יישמר בכל זאת';
+          } }));
+        } else e.textContent = x.error === 'no_name' ? 'חסר שם.' : x.error === 'bad_phone' ? 'הטלפון לא תקין (אפשר להשאיר ריק).' : errText(x);
+      }
+      function go(btn) {
+        var rows = rowsEls().filter(filled);
+        if (!rows.length) { U.toast(ERR.no_rows); return; }
+        if (ysel.value === '__new' && !ynew.value.trim()) { U.toast('כותבים את שם הישיבה החדשה.'); ynew.focus(); return; }
+        var req = { kind: 'boys', kindOf: st.kind, src: st.src, rav: rav.value, rows: rows.map(function (r) { var v = val(r); if (r._force) v.force = true; return v; }) };
+        if (ysel.value === '__new') req.ynew = ynew.value; else req.yid = ysel.value;
+        var yn = ysel.value === '__new' ? ynew.value.trim() : yName(ysel.value);
+        save(req, btn, null, { raw: true, close: false }).then(function (r) {
+          if (!r) return;
+          if (r.ok === false) { U.toast(errText(r)); return; }
+          var okN = 0, bad = 0, newY = '';
+          (r.res || []).forEach(function (x, i) {
+            var R = rows[i];
+            if (!R) return;
+            if (x.ok) { okN++; R.remove(); if (!newY) newY = (boy(x.id) || {}).yid || ''; }
+            else if (x.error) { bad++; showErr(R, x); }
+            else R.remove();
+          });
+          if (ysel.value === '__new' && newY) drawY(newY); // הישיבה החדשה נוצרה – מעכשיו היא ברשימה
+          if (!bad) { U.closeSheet(); U.toast('נוספו ' + (okN === 1 ? 'בחור אחד' : okN + ' בחורים') + (yn ? ' מ' + yn : '') + ' ✓'); return; }
+          refresh();
+          U.toast((okN ? 'נשמרו ' + okN + ' ✓ · ' : '') + (bad === 1 ? 'שורה אחת צריכה' : bad + ' שורות צריכות') + ' תיקון (מסומן באדום)');
+        });
+      }
+      saveBtn = h('button', { class: 'btn', type: 'button', 'data-sb-lsave': '1', text: 'שמירה', onclick: function (e) { go(e.currentTarget); } });
+      el.appendChild(h('div', { class: 'actions' }, [saveBtn]));
+      el.appendChild(h('p', { class: 'small', text: 'בלי טלפון? אפשר לשמור רק שם, והבחור יסומן "☎ חסר טלפון". יישוב, ⭐ והערות – בכרטיס של כל בחור.' }));
+      refresh();
+    };
+  }
   function editSheet(id, preset) {
     return function (el) {
       var b = id ? boy(id) : null;
       var p = preset || {};
       U.sheetHead(el, b ? '✎ ' + b.name : '＋ בחור חדש');
-      var st = { kind: b ? b.kind : (p.kind || ''), army: b ? b.army : '', src: b ? b.src : (p.src || ''), yid: b ? b.yid : (p.yid || ''), star: false };
+      var st = { kind: b ? b.kind : (p.kind !== undefined ? p.kind : defKind()), army: b ? b.army : '', src: b ? b.src : (p.src || ''), yid: b ? b.yid : (p.yid || ''), star: false };
       var nm = h('input', { type: 'text', value: b ? b.name : '', placeholder: 'שם מלא', 'data-keep': 'sbname', autocomplete: 'off' });
       var ph = h('input', { type: 'tel', class: 'ltr', value: b && b.phone ? U.prettyPhone(b.phone) : '', placeholder: '050-0000000 (אפשר להשאיר ריק)', 'data-keep': 'sbphone', autocomplete: 'off' });
       el.appendChild(field('שם', nm));
@@ -866,6 +1058,25 @@
     '.sb-warn{color:var(--warn);background:var(--warn-bg);border-radius:10px;padding:8px 12px}',
     '.sb-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--brand-soft);border-radius:12px;padding:10px 12px;margin:10px 0}',
     '.sb-warnb{background:var(--warn-bg)}.sb-dropb{background:var(--bad-bg)}',
+    '.sb-grp{display:flex;gap:6px;margin:10px 0 6px;background:var(--bg);border-radius:14px;padding:4px}',
+    '.sb-grpb{flex:1;border:0;border-radius:11px;padding:8px 10px;font-size:15px;cursor:pointer;background:transparent;color:var(--muted);min-height:42px;font-family:inherit}',
+    '.sb-grpb.on{background:var(--brand);color:#fff;font-weight:700}.sb-grpb b{font-weight:700}',
+    '.sb-cum{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:8px 10px;margin:6px 0}',
+    '.sb-cum-h{margin:0 2px 6px}',
+    '.sb-cum-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:6px}',
+    '.sb-cum-t{display:flex;flex-direction:column;align-items:center;gap:1px;border:1.5px solid transparent;border-radius:11px;padding:6px 4px;background:var(--bg);color:var(--text);font-family:inherit;cursor:pointer}',
+    '.sb-cum-t b{font-size:22px;line-height:1.1}.sb-cum-t span{font-size:13px;color:var(--muted);text-align:center}',
+    '.sb-cum-t.on{border-color:var(--brand);background:var(--brand-soft)}.sb-cum-all{cursor:default}',
+    '.sb-tag{background:var(--bg);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--muted)}',
+    '.sb-lone{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}',
+    '.sb-lrows{display:flex;flex-direction:column;gap:6px}',
+    '.sb-lrow{display:grid;grid-template-columns:1.6em 1fr 9.5em;gap:6px;align-items:center}',
+    '.sb-lrow input{min-width:0;width:100%;box-sizing:border-box}',
+    '.sb-lnum{color:var(--muted);font-size:14px;text-align:center}',
+    '.sb-lrow.bad input{border-color:var(--bad)}',
+    '.sb-lerr{grid-column:2 / -1;color:var(--bad);font-size:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.sb-lerr.hidden{display:none}',
+    '.sb-lerr .opt{font-size:13px;min-height:32px;padding:3px 10px}',
+    '.sb-lpaste{margin-top:6px}',
     '.sb-stages{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}',
     '.sb-stc{border:1.5px solid transparent;border-radius:999px;padding:5px 11px;font-size:14px;cursor:pointer;min-height:36px}',
     '.sb-stc.on{border-color:var(--text);font-weight:700}',
