@@ -10,7 +10,8 @@
   var B = {
     data: null, loading: false, loadP: null, err: '', net: 'ok', lastLoad: 0,
     f: { grp: 'main', cum: '', stage: '', yid: '', region: '', kind: '', star: false, nophone: false, dropped: false, sort: 'stage' },
-    q: '', selMode: false, sel: {}, photos: {}, listEl: null, showF: false, exp: {}, yf: { q: '', region: '', shab: false, visit: '' }
+    q: '', selMode: false, sel: {}, photos: {}, listEl: null, showF: false, exp: {}, yf: { q: '', region: '', shab: false, visit: '' },
+    sf: { grp: 'main', days: 14, open: {} } // מסך המספרים
   };
 
   var STAGES = ['collected', 'messaged', 'contact', 'talked', 'scheduled', 'visited', 'accepted', 'rejected', 'incomplete', 'letter', 'registered', 'started'];
@@ -76,7 +77,7 @@
     if (B.f.kind === 'old') B.f.grp = 'all';
     if (B.f.grp !== 'all') B.f.grp = 'main';
     var st = document.createElement('style');
-    st.textContent = CSS;
+    st.textContent = CSS + SBS_CSS;
     document.head.appendChild(st);
     // חוזרים לאפליקציה אחרי טופס ההגעה (עד 3 שעות): בודקים מיד אם התשובה נכנסה
     document.addEventListener('visibilitychange', function () {
@@ -106,7 +107,7 @@
   function D() { return B.data || { boys: [], log: [], yeshivot: [], tpl: [], names: {} }; }
   function setData(r) {
     var d = {};
-    ['today', 'ver', 'boys', 'log', 'yeshivot', 'tpl', 'names', 'users', 'seed', 'form'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
+    ['today', 'ver', 'boys', 'log', 'yeshivot', 'tpl', 'names', 'users', 'seed', 'form', 'years'].forEach(function (k) { if (r[k] !== undefined) d[k] = r[k]; });
     var same = JSON.stringify(d) === JSON.stringify(B.data);
     B.data = d;
     U.sset('sbData', d);
@@ -353,6 +354,7 @@
       h('div', { class: 'sb-title-row' }, [
         h('div', { class: 'wh-title', text: '🎯 שבושים' }),
         h('div', { class: 'sb-head-btns' }, [
+          h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sb-stats': '1', text: '📊 מספרים', onclick: function () { B.sf.open = {}; U.openSheet(statsSheet()); } }),
           h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sb-yeshivot': '1', text: '🏫 ישיבות', onclick: function () { B.yf.q = ''; U.openSheet(yeshListSheet()); } }), // חיפוש מתחיל ריק; הסינונים נשמרים
           h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sb-settings': '1', text: '⚙ הגדרות', onclick: function () { U.openSheet(settingsSheet()); } })
         ])
@@ -1502,6 +1504,284 @@
     };
   }
 
+  // ---------------------------------------------------------------- מספרים (גרפים ודוחות)
+  // הכל מחושב כאן מהנתונים שכבר בטלפון; השנים הקודמות – מלשונית sb_years (טבלת המעקב של גיא).
+  var GOAL = [20, 25]; // יעד הנרשמים לשנה
+  var HMONTHS = ['חשון', 'כסלו', 'טבת', 'שבט', "אדר א'", "אדר ב'", 'ניסן', 'אייר', 'סיון', 'תמוז', 'אב'];
+  var FUNNEL = ['נאספו', 'קיבלו הודעה', 'יש קשר', 'קבעו שבוש', 'היו בשבוש', 'התקבלו', 'נרשמו'];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  /** החודש העברי של תאריך, בכתיב של טבלת המעקב ("חשון", "אדר א'"). */
+  function hMonth(ymd) {
+    try {
+      var m = new Intl.DateTimeFormat('he-u-ca-hebrew', { month: 'long' }).format(new Date(ymd + 'T12:00:00'));
+      m = m.replace(/[׳’]/g, "'").replace('חשוון', 'חשון').replace('סיוון', 'סיון');
+      return m === 'אדר' ? "אדר א'" : m;
+    } catch (e) { return ''; }
+  }
+  function hYear(ymd) { return heb(ymd).split(' ').pop().replace(/["״׳']/g, ''); } // "תשפז"
+  function yLabel(k) { return k.length > 1 ? k.slice(0, -1) + '״' + k.slice(-1) : k; }
+  function pct(a, b) { return b ? Math.round(100 * a / b) : 0; }
+
+  /** כל המספרים של המסך. grp: 'main' (שמיניסטים) / 'all'; days: כמה ימים בלי פעולה = "נתקע". */
+  function statsOf(grp, days) {
+    var d = D(), T = d.today, cur = hYear(T);
+    var G = d.boys.filter(function (b) { return grp === 'all' || grpOf(b) === 'main'; });
+    var msgd = {};
+    d.log.forEach(function (l) { if (l.k === 'msg') msgd[l.b] = 1; });
+    // עד איזה שלב במשפך הגיע (גם מי שירד אחר כך)
+    function lvl(b) {
+      if (cumHas(b, 'registered')) return 6;
+      if (cumHas(b, 'accepted')) return 5;
+      if (cumHas(b, 'visited')) return 4;
+      var i = STAGES.indexOf(b.stage);
+      if (b.sched || i >= STAGES.indexOf('scheduled')) return 3;
+      if (i >= STAGES.indexOf('contact')) return 2;
+      return i >= 1 || msgd[b.id] ? 1 : 0;
+    }
+    var L = {};
+    G.forEach(function (b) { L[b.id] = lvl(b); });
+    function cnt(g, k) { return g.filter(function (b) { return L[b.id] >= k; }).length; }
+    var S = { grp: grp, days: days, cur: cur, today: T, month: hMonth(T) };
+    // 2. המשפך; 1. יעד
+    S.funnel = FUNNEL.map(function (name, k) { return { name: name, n: cnt(G, k) }; });
+    S.reg = S.funnel[6].n;
+    S.accWait = G.filter(function (b) { return !b.drop && (b.stage === 'accepted' || b.stage === 'letter'); }).length;
+    S.waiting = G.filter(function (b) { return !b.drop && b.stage === 'visited'; }).length;
+    // 3. לפי חודש עברי: השנה מהמערכת, השנים הקודמות מטבלת המעקב
+    var Y = {};
+    (d.years || []).forEach(function (r) {
+      if (!r.y || r.y === cur) return;
+      var y = Y[r.y] || (Y[r.y] = { m: {}, v: 0, r: 0, ph: 0, ys: 0 });
+      if (r.m) { y.m[r.m] = { v: r.v, r: r.r }; y.v += r.v; y.r += r.r; } else { y.ph = r.ph; y.ys = r.ys; }
+    });
+    var now = { m: {}, v: 0, r: 0, noDate: 0, ph: G.filter(function (b) { return b.phone; }).length, ys: d.yeshivot.filter(visited).length };
+    G.forEach(function (b) {
+      if (L[b.id] < 4) return;
+      var reg = L[b.id] === 6;
+      now.v++;
+      if (reg) now.r++;
+      if (!b.visit) { now.noDate++; return; }
+      var m = hYear(b.visit) === cur && HMONTHS.indexOf(hMonth(b.visit)) >= 0 ? hMonth(b.visit) : 'אחר';
+      var c = now.m[m] || (now.m[m] = { v: 0, r: 0 });
+      c.v++;
+      if (reg) c.r++;
+    });
+    S.Y = Y; S.now = now;
+    S.prev = Object.keys(Y).sort();
+    // תחזית: איזה חלק מהשנה השנים הקודמות עברו עד החודש הזה, ואחוז הסגירה שלהן
+    var mi = HMONTHS.indexOf(S.month), sh = [], cl = [];
+    S.prev.forEach(function (k) {
+      var y = Y[k], c = 0;
+      HMONTHS.forEach(function (m, i) { if (i <= mi && y.m[m]) c += y.m[m].v; });
+      y.cum = c;
+      if (y.v) { sh.push(c / y.v); cl.push(y.r / y.v); }
+    });
+    function avg(a) { return a.reduce(function (s, x) { return s + x; }, 0) / (a.length || 1); }
+    if (mi >= 0 && sh.length && avg(sh) >= 0.1 && now.v) {
+      S.fcV = Math.round(now.v / avg(sh));
+      S.fcR = Math.round(S.fcV * avg(cl));
+      var ks = S.prev.filter(function (k) { return Y[k].v; });
+      S.fcFrom = ks.length > 1 ? yLabel(ks[0]) + '–' + yLabel(ks[ks.length - 1]) : yLabel(ks[0]);
+    }
+    var last = S.prev[S.prev.length - 1];
+    if (last && Y[last].v) S.lastCum = { k: last, v: Y[last].cum, all: Y[last].v, r: Y[last].r };
+    // 4. ישיבות
+    var by = {};
+    G.forEach(function (b) {
+      if (!b.yid) return;
+      var x = by[b.yid] || (by[b.yid] = { n: 0, v: 0, r: 0 });
+      x.n++;
+      if (L[b.id] >= 4) x.v++;
+      if (L[b.id] === 6) x.r++;
+    });
+    S.yesh = Object.keys(by).map(function (k) { var x = by[k]; x.id = k; x.name = yName(k) || '—'; return x; })
+      .sort(function (a, c) { return c.v - a.v || c.r - a.r || c.n - a.n || a.name.localeCompare(c.name, 'he'); });
+    // 5. מאיפה הגיעו
+    S.src = SOURCES.concat([['', 'לא צוין']]).map(function (o) {
+      var g = G.filter(function (b) { return (b.src || '') === o[0]; });
+      return { name: o[1], none: !o[0], n: g.length, v: cnt(g, 4), r: cnt(g, 6) };
+    }).filter(function (x) { return x.n; }).sort(function (a, c) { return (a.none - c.none) || (c.n - a.n); });
+    // 6. ⭐ מול השאר
+    function rates(g) { return { n: g.length, c: pct(cnt(g, 2), g.length), v: pct(cnt(g, 4), g.length), r: pct(cnt(g, 6), g.length) }; }
+    S.star = rates(G.filter(function (b) { return b.star; }));
+    S.rest = rates(G.filter(function (b) { return !b.star; }));
+    // 7. למה ירדו
+    var DR = G.filter(function (b) { return b.drop; }), w = {};
+    S.dropN = DR.length;
+    S.drops = DROP.map(function (o) { return { name: o[1], n: DR.filter(function (b) { return b.why === o[0]; }).length }; })
+      .filter(function (x) { return x.n; }).sort(function (a, c) { return c.n - a.n; });
+    DR.forEach(function (b) { var t = String(b.where || '').trim(); if (t) w[t] = (w[t] || 0) + 1; });
+    S.where = Object.keys(w).map(function (k) { return { name: k, n: w[k] }; }).sort(function (a, c) { return c.n - a.n || a.name.localeCompare(c.name, 'he'); });
+    // 8. נתקעו: כמה ימים מהפעולה האחרונה (שיחה, הודעה, הערה, שבוש); בלי פעולה – מיום שנכנס
+    var live = G.filter(function (b) { return !b.drop; }).map(function (b) {
+      var t = lastInfo(b.id).t, dt = t ? t.d : String(b.at || '').slice(0, 10);
+      return { b: b, ago: dt ? -daysTo(dt) : 0 };
+    });
+    function pick(fn) { return live.filter(fn).sort(function (a, c) { return (c.b.star - a.b.star) || (c.ago - a.ago) || byName(a.b, c.b); }); }
+    S.stuck = [
+      { k: 'nomsg', name: 'נאספו ועוד לא קיבלו הודעה', list: pick(function (x) { return L[x.b.id] === 0 && x.ago >= days; }) },
+      { k: 'quiet', name: 'בקשר – בלי שיחה או הודעה', list: pick(function (x) { return (['messaged', 'contact', 'talked'].indexOf(x.b.stage) >= 0 || (x.b.stage === 'scheduled' && !x.b.sched)) && !x.b.visit && x.ago >= days; }) },
+      { k: 'sched', name: 'קבעו שבוש והתאריך עבר', list: pick(function (x) { return x.b.stage === 'scheduled' && x.b.sched && x.b.sched < T && !x.b.visit; }) },
+      { k: 'wait', name: 'ממתינים לתשובה אחרי השבוש', list: pick(function (x) { return x.b.stage === 'visited' && x.ago >= days; }) },
+      { k: 'acc', name: 'התקבלו ועוד לא נרשמו', list: pick(function (x) { return (x.b.stage === 'accepted' || x.b.stage === 'letter') && x.ago >= days; }) }
+    ];
+    return S;
+  }
+
+  // ציור: אותו HTML במסך ובדוח להדפסה. פסים אופקיים שגדלים מימין; המספר בקצה הפס.
+  /** רוחב פס: החלק f מהמקום שנשאר אחרי המספר שבקצה (room = רוחב המספר), כדי שהמספר לא ייחתך. */
+  function bw(f, room) { return 'width:calc((100% - ' + room + 'em) * ' + Math.max(0, Math.min(1, f)).toFixed(4) + ')'; }
+  function sbsBar(label, sub, val, max, txt, tip, attr) {
+    return '<div class="sbs-row" title="' + esc(tip || label + ': ' + txt) + '"' + (attr || '') + '><div class="sbs-lab">' + esc(label) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>' +
+      '<div class="sbs-track">' + (val ? '<i class="sbs-b" style="' + bw(max ? val / max : 0, 3.5) + '"></i>' : '') + '<b class="sbs-v">' + esc(txt) + '</b></div></div>';
+  }
+  /** a מתוך n: החלק הכהה (הגיעו), והשאר בגוון בהיר של אותו צבע. */
+  function sbsBar2(label, sub, a, n, max, tip, attr) {
+    return '<div class="sbs-row" title="' + esc(tip) + '"' + (attr || '') + '><div class="sbs-lab">' + esc(label) + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>' +
+      '<div class="sbs-track">' + (a ? '<i class="sbs-b' + (n - a ? ' mid' : '') + '" style="' + bw(max ? a / max : 0, 7) + '"></i>' : '') +
+      (n - a ? '<i class="sbs-b lite" style="' + bw(max ? (n - a) / max : 0, 7) + '"></i>' : '') + '<b class="sbs-v">' + a + ' מתוך ' + n + '</b></div></div>';
+  }
+  function statsHtml(S, print) {
+    var o = [], gl = S.grp === 'all' ? 'כולל מבוגרים' : 'שמיניסטים', open = print ? {} : B.sf.open;
+    function sec(id, t, sub, body) {
+      o.push('<section class="sbs-sec" data-sbs-sec="' + id + '"><h3>' + esc(t) + '</h3>' + (sub ? '<p class="sbs-sub">' + esc(sub) + '</p>' : '') + body + '</section>');
+    }
+    var leg2 = '<div class="sbs-leg"><span><i class="sw"></i>היו בשבוש</span><span><i class="sw l"></i>נאספו ולא הגיעו (עדיין)</span></div>';
+    // 1. יעד
+    var mw = Math.min(100, 100 * S.reg / GOAL[1]), rp = 100 * GOAL[0] / GOAL[1];
+    sec('goal', '🎯 יעד הנרשמים', 'יעד: ' + GOAL[0] + '–' + GOAL[1] + ' נרשמים · ' + gl,
+      '<div class="sbs-hero"><b data-sbs-reg>' + S.reg + '</b><span>נרשמו</span></div>' +
+      '<div class="sbs-meter" title="' + esc('נרשמו ' + S.reg + ' – היעד ' + GOAL[0] + '–' + GOAL[1]) + '"><div class="sbs-mt"><i style="width:' + mw.toFixed(1) + '%"></i><span class="sbs-ref" style="inset-inline-start:' + rp + '%"></span></div>' +
+      '<div class="sbs-ml"><span class="s0">0</span><span style="inset-inline-start:' + rp + '%">' + GOAL[0] + '</span><span class="s1">' + GOAL[1] + '</span></div></div>' +
+      '<div class="sbs-kpis"><div><b data-sbs-acc>' + S.accWait + '</b><span>התקבלו ועוד לא נרשמו</span></div><div><b>' + S.waiting + '</b><span>ממתינים לתשובה</span></div><div><b data-sbs-vis>' + S.now.v + '</b><span>היו בשבוש השנה</span></div></div>' +
+      (S.lastCum ? '<p class="sbs-note">ב' + yLabel(S.lastCum.k) + ', עד סוף ' + esc(S.month) + ', היו בשבוש ' + S.lastCum.v + ' (בכל השנה: ' + S.lastCum.all + ', ונרשמו ' + S.lastCum.r + ').</p>' : '') +
+      (S.fcV ? '<p class="sbs-fc" data-sbs-fc>📈 <b>תחזית לסוף השנה:</b> כ-' + S.fcV + ' יהיו בשבוש, וכ-' + S.fcR + ' יירשמו. <small>לפי הקצב של ' + S.fcFrom + ' עד ' + esc(S.month) + ', ואחוז הסגירה שלהן. הערכה בלבד.</small></p>' : ''));
+    // 2. המשפך
+    var f0 = S.funnel[0].n;
+    sec('funnel', '🔻 המשפך', 'כמה הגיעו לכל שלב (כולל מי שירד אחר כך) · ' + gl, S.funnel.map(function (x, k) {
+      var p = k ? pct(x.n, S.funnel[k - 1].n) : 0;
+      return sbsBar(x.name, k ? p + '% מהשלב הקודם' : '', x.n, f0, String(x.n), x.name + ': ' + x.n + (k ? ' – ' + p + '% מהשלב הקודם, ' + pct(x.n, f0) + '% מכל מי שנאספו' : ''), ' data-sbs-f="' + k + '"');
+    }).join('') + '<p class="sbs-note">בחורים מהייבוא שהיו בלי צבע בגיליון נספרים "נאספו", עד שמסמנים להם הודעה או שיחה.</p>');
+    // 3. לפי חודש עברי
+    var cols = S.prev.concat([S.cur]);
+    function cell(c) { return c && (c.v || c.r) ? c.v + ' / ' + c.r : ''; }
+    function row(name, fn, curTxt, attr) { return '<tr><th>' + esc(name) + '</th>' + S.prev.map(function (k) { return '<td>' + fn(S.Y[k]) + '</td>'; }).join('') + '<td class="cur"' + (attr || '') + '>' + curTxt + '</td></tr>'; }
+    var rows = HMONTHS.map(function (m) { return row(m, function (y) { return cell(y.m[m]); }, cell(S.now.m[m]), ' data-sbs-m="' + esc(m) + '"'); });
+    if (S.now.m['אחר']) rows.push(row('אחר (תשרי, אלול)', function () { return ''; }, cell(S.now.m['אחר'])));
+    if (S.now.noDate) rows.push(row('בלי תאריך', function () { return ''; }, String(S.now.noDate)));
+    var foot = [
+      row('סה״כ', function (y) { return y.v + ' / ' + y.r; }, S.now.v + ' / ' + S.now.r, ' data-sbs-tot'),
+      row('אחוז סגירה', function (y) { return y.v ? pct(y.r, y.v) + '%' : ''; }, S.now.v ? pct(S.now.r, S.now.v) + '%' : ''),
+      row('מספרי טלפון שנאספו', function (y) { return y.ph || ''; }, String(S.now.ph)),
+      row('ישיבות שביקרנו', function (y) { return y.ys || ''; }, String(S.now.ys))
+    ];
+    sec('months', '📅 לפי חודש עברי', 'בכל תא: היו בשבוש / נרשמו מתוכם. השנה – מהמערכת (' + gl + '); השנים הקודמות – מטבלת המעקב.',
+      '<div class="sbs-tw"><table class="sbs-t" data-sbs-table><thead><tr><th>חודש</th>' + cols.map(function (k) { return '<th' + (k === S.cur ? ' class="cur"' : '') + '>' + yLabel(k) + (k === S.cur ? '<br><small>השנה</small>' : '') + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + rows.join('') + '</tbody><tfoot>' + foot.join('') + '</tfoot></table></div>' +
+      (S.prev.length ? '' : '<p class="sbs-note">מספרי השנים הקודמות עוד לא הוכנסו.</p>'));
+    // 4. ישיבות
+    var yAll = S.yesh, yShow = print || open.yesh ? yAll : yAll.slice(0, 10), yMax = Math.max.apply(null, yAll.map(function (x) { return x.n; }).concat([1]));
+    sec('yesh', '🏫 ישיבות שהכי משתלמות', 'לפי כמה הגיעו לשבוש · ' + gl, (yAll.length ? leg2 + yShow.map(function (x) {
+      return sbsBar2(x.name, (x.r ? 'נרשמו ' + x.r + ' · ' : '') + pct(x.v, x.n) + '% הגיעו', x.v, x.n, yMax, x.name + ': נאספו ' + x.n + ', היו בשבוש ' + x.v + ', נרשמו ' + x.r, ' data-sbs-y="' + esc(x.id) + '"');
+    }).join('') + (yAll.length > yShow.length ? '<button type="button" class="sbs-more" data-sbs-more="yesh">הצגת כל ' + yAll.length + ' הישיבות</button>' : '') : '<p class="sbs-note">עוד אין בחורים עם ישיבה.</p>'));
+    // 5. מאיפה הגיעו
+    var sMax = Math.max.apply(null, S.src.map(function (x) { return x.n; }).concat([1]));
+    sec('src', '🧭 מאיפה הגיעו למאגר', 'מאיזה מקור מגיעים בחורים שבאים לשבוש ונרשמים · ' + gl, leg2 + S.src.map(function (x) {
+      return sbsBar2(x.name, (x.r ? 'נרשמו ' + x.r + ' · ' : '') + pct(x.v, x.n) + '% הגיעו', x.v, x.n, sMax, x.name + ': ' + x.n + ' בחורים, ' + x.v + ' היו בשבוש, ' + x.r + ' נרשמו');
+    }).join('') + '<p class="sbs-note">אצל רוב הבחורים מהייבוא המקור לא נרשם. מעכשיו זה לפי מה שבוחרים ב"מאיפה הגיע למאגר" כשמוסיפים בחור.</p>');
+    // 6. ⭐ מול השאר
+    function pbar(p, cls, tip) { return '<div class="sbs-track" title="' + esc(tip + ': ' + p + '%') + '">' + (p ? '<i class="sbs-b ' + cls + '" style="' + bw(p / 100, 3.5) + '"></i>' : '') + '<b class="sbs-v">' + p + '%</b></div>'; }
+    sec('star', '⭐ "מתאים מאוד" מול השאר', 'איזה אחוז מכל קבוצה הגיע לכל שלב · ' + gl,
+      '<div class="sbs-leg"><span><i class="sw"></i>⭐ מתאים מאוד (' + S.star.n + ')</span><span><i class="sw g"></i>השאר (' + S.rest.n + ')</span></div>' +
+      [['c', 'יש קשר'], ['v', 'היו בשבוש'], ['r', 'נרשמו']].map(function (m) {
+        return '<div class="sbs-pair" data-sbs-p="' + m[0] + '"><div class="sbs-pl">' + m[1] + '</div>' + pbar(S.star[m[0]], 'a', '⭐ מתאים מאוד – ' + m[1]) + pbar(S.rest[m[0]], 'g', 'השאר – ' + m[1]) + '</div>';
+      }).join(''));
+    // 7. למה ירדו
+    sec('drop', '↩ למה ירדו', (S.dropN === 1 ? 'אחד ירד' : S.dropN + ' ירדו') + ' מהרשימה · ' + gl, S.dropN ? S.drops.map(function (x) { return sbsBar(x.name, '', x.n, S.drops[0].n, String(x.n)); }).join('') +
+      (S.where.length ? '<h4>סגרו במקום אחר – לאן</h4>' + S.where.map(function (x) { return sbsBar(x.name, '', x.n, S.where[0].n, String(x.n), '', ' data-sbs-w="1"'); }).join('') : '') +
+      '<p class="sbs-note">מי שירד בגיליון הקודם (אדום) נכנס כ"לא מעוניין", כי שם לא נכתבה סיבה.</p>' : '<p class="sbs-note">עוד אף אחד לא ירד.</p>');
+    // 8. נתקעו
+    var chips = print ? '' : '<div class="chips sbs-days">' + [7, 14, 30].map(function (n) { return '<button type="button" class="opt' + (S.days === n ? ' on' : '') + '" data-sbs-days="' + n + '">' + n + ' ימים</button>'; }).join('') + '</div>';
+    sec('stuck', '⏳ בחורים שנתקעו', 'בלי שיחה, הודעה או הערה ' + S.days + ' ימים ומעלה · ' + gl, chips + S.stuck.map(function (g) {
+      var show = print ? [] : open[g.k] ? g.list : g.list.slice(0, 6);
+      return '<div class="sbs-sg" data-sbs-stuck="' + g.k + '"><div class="sbs-sh"><b>' + esc(g.name) + '</b><span class="sbs-cnt">' + g.list.length + '</span></div>' +
+        show.map(function (x) {
+          var b = x.b, yn = b.yid ? yName(b.yid) : '';
+          return '<button type="button" class="sbs-boy" data-sbs-boy="' + esc(b.id) + '"><span class="grow">' + (b.star ? '⭐ ' : '') + esc(b.name) + (yn ? ' <small>· ' + esc(yn) + '</small>' : '') + '</span><small>' +
+            (g.k === 'sched' ? 'השבוש נקבע ל' + esc(hebShort(b.sched)) : x.ago === 1 ? 'לפני יום' : 'לפני ' + x.ago + ' ימים') + '</small></button>';
+        }).join('') + (g.list.length > show.length && !print ? '<button type="button" class="sbs-more" data-sbs-more="' + g.k + '">הצגת כל ' + g.list.length + '</button>' : '') + '</div>';
+    }).join(''));
+    return o.join('');
+  }
+  var SBS_CSS = [
+    '.sbs-top{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:4px}',
+    '.sbs-sec{margin:14px 0 20px}.sbs-sec h3{margin:0 0 2px;font-size:17px}.sbs-sec h4{margin:12px 0 4px;font-size:14px}.sbs-sub{margin:0 0 8px;color:var(--muted);font-size:13px}',
+    '.sbs-row{display:grid;grid-template-columns:minmax(96px,38%) 1fr;gap:8px;align-items:center;margin:6px 0}',
+    '.sbs-lab{font-size:14px;line-height:1.25;overflow-wrap:anywhere}.sbs-lab small{display:block;color:var(--muted);font-size:12px}',
+    '.sbs-track{display:flex;align-items:center;min-height:22px}',
+    '.sbs-b{display:block;flex:none;height:16px;background:var(--sbs-a);border-radius:4px 0 0 4px}.sbs-b.mid{border-radius:0;margin-inline-end:2px}.sbs-b.lite{background:var(--sbs-b)}.sbs-b.g{background:var(--sbs-g)}',
+    '.sbs-v{margin-inline-start:6px;font-size:13px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}',
+    '.sbs-hero{display:flex;align-items:baseline;gap:8px}.sbs-hero b{font-size:48px;line-height:1.05}.sbs-hero span{font-size:16px;color:var(--muted)}',
+    '.sbs-meter{margin:10px 0 4px}.sbs-mt{position:relative;height:14px;background:var(--sbs-b);border-radius:7px}.sbs-mt i{display:block;height:100%;background:var(--sbs-a);border-radius:7px}',
+    '.sbs-ref{position:absolute;top:-5px;bottom:-5px;border-inline-start:1.5px dashed var(--muted)}',
+    '.sbs-ml{position:relative;height:18px;font-size:12px;color:var(--muted)}.sbs-ml span{position:absolute;top:2px;transform:translateX(50%)}.sbs-ml .s0{inset-inline-start:0;transform:none}.sbs-ml .s1{inset-inline-end:0;transform:none}',
+    '.sbs-kpis{display:flex;gap:8px;margin:10px 0}.sbs-kpis div{flex:1;border:1px solid var(--line);border-radius:10px;padding:6px 8px}.sbs-kpis b{display:block;font-size:22px}.sbs-kpis span{font-size:12px;color:var(--muted);line-height:1.2;display:block}',
+    '.sbs-note{font-size:13px;color:var(--muted);margin:6px 0}.sbs-fc{font-size:14px;margin:8px 0}.sbs-fc small{display:block;color:var(--muted);font-size:12px}',
+    '.sbs-tw{overflow-x:auto}.sbs-t{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}',
+    '.sbs-t th,.sbs-t td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:center;white-space:nowrap}.sbs-t tbody th,.sbs-t tfoot th{text-align:start;font-weight:600}',
+    '.sbs-t thead th{font-size:12.5px;vertical-align:bottom}.sbs-t small{font-weight:400;color:var(--muted)}.sbs-t .cur{background:rgba(37,125,224,.1);font-weight:700}.sbs-t tfoot tr:first-child>*{border-top:1.5px solid var(--muted)}',
+    '.sbs-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin:4px 0 6px}.sbs-leg .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:5px;vertical-align:-1px;background:var(--sbs-a)}.sbs-leg .sw.l{background:var(--sbs-b)}.sbs-leg .sw.g{background:var(--sbs-g)}',
+    '.sbs-pair{margin:6px 0 12px}.sbs-pl{font-size:14px;margin-bottom:2px}.sbs-pair .sbs-track{margin:2px 0}',
+    '.sbs-sg{border:1px solid var(--line);border-radius:12px;padding:6px 10px;margin:8px 0}.sbs-sh{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:30px}',
+    '.sbs-cnt{font-weight:700;min-width:28px;text-align:center;border-radius:999px;background:var(--bg);padding:1px 8px}',
+    '.sbs-boy{display:flex;gap:8px;width:100%;text-align:start;background:none;border:0;border-top:1px solid var(--line);padding:8px 2px;font:inherit;font-size:15px;color:var(--text);cursor:pointer;min-height:42px;align-items:center}.sbs-boy small{color:var(--muted);font-size:12.5px}',
+    '.sbs-more{background:none;border:0;color:var(--brand);font:inherit;font-weight:700;padding:8px 2px;cursor:pointer;min-height:40px}'
+  ].join('');
+  /** הדוח להדפסה או לשמירה כ-PDF (בחלון ההדפסה: "שמירה כ-PDF"). */
+  function statsDoc(S) {
+    return '<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>דוח שבושים</title><style>' +
+      '@page{size:A4;margin:12mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;background:#fff;color:#000;font:13px/1.35 Arial,"Segoe UI",sans-serif;direction:rtl}' +
+      ':root{--text:#000;--muted:#555;--line:#d4d4d4;--bg:#efefef;--brand:#1f4e79;--sbs-a:#257de0;--sbs-b:#b6d5f8;--sbs-g:#a7adb4}h1{font-size:21px;margin:0}.sbs-sec{break-inside:avoid}.sbs-boy,.sbs-more{display:none}' +
+      SBS_CSS + '</style></head><body><h1>דוח שבושים</h1><p class="sbs-sub">' + esc(heb(S.today)) + ' · ' + (S.grp === 'all' ? 'כולל מבוגרים' : 'שמיניסטים') + '</p>' + statsHtml(S, true) + '</body></html>';
+  }
+  function statsPrint(S) {
+    var old = document.getElementById('sbsPrint');
+    if (old) old.remove();
+    var f = h('iframe', { id: 'sbsPrint', title: 'דוח להדפסה', 'aria-hidden': 'true', style: 'position:fixed;width:0;height:0;border:0;inset-inline-end:0;bottom:0' });
+    f.addEventListener('load', function () {
+      if (window.SB_NO_PRINT) return; // בבדיקות
+      try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { U.toast('ההדפסה לא נפתחה בדפדפן הזה.'); }
+    });
+    f.srcdoc = statsDoc(S);
+    document.body.appendChild(f);
+  }
+  /** מסך "📊 מספרים": שמיניסטים / כולל מבוגרים, הדפסה, וכל הגרפים. לחיצה על בחור שנתקע – הכרטיס שלו. */
+  function statsSheet() {
+    return U.live(function (el) {
+      var sf = B.sf;
+      U.sheetHead(el, '📊 מספרים');
+      var grpB = [['main', '🎓 שמיניסטים'], ['all', 'כולל מבוגרים']].map(function (o) {
+        return h('button', { class: 'opt' + (sf.grp === o[0] ? ' on' : ''), type: 'button', 'data-sbs-grp': o[0], text: o[1], onclick: function () { sf.grp = o[0]; sf.open = {}; draw(); } });
+      });
+      el.appendChild(h('div', { class: 'sbs-top' }, [h('div', { class: 'chips' }, grpB),
+        h('button', { class: 'btn small-btn secondary', type: 'button', 'data-sbs-print': '1', text: '🖨️ הדפסה / PDF', onclick: function () { statsPrint(statsOf(sf.grp, sf.days)); } })]));
+      var box = h('div', { class: 'sbs', 'data-sbs': '1' });
+      el.appendChild(box);
+      function draw() {
+        grpB.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-sbs-grp') === sf.grp); });
+        box.innerHTML = statsHtml(statsOf(sf.grp, sf.days), false);
+      }
+      box.addEventListener('click', function (e) {
+        var t = e.target.closest('[data-sbs-boy],[data-sbs-more],[data-sbs-days]');
+        if (!t) return;
+        if (t.hasAttribute('data-sbs-boy')) { U.openSheet(boySheet(t.getAttribute('data-sbs-boy'))); return; }
+        if (t.hasAttribute('data-sbs-more')) { sf.open[t.getAttribute('data-sbs-more')] = 1; draw(); return; }
+        sf.days = Number(t.getAttribute('data-sbs-days')); draw();
+      });
+      draw();
+    });
+  }
+
   // ---------------------------------------------------------------- הגדרות
   function settingsSheet() {
     return U.live(function (el) {
@@ -1641,6 +1921,7 @@
     '.sb-yvis{margin:8px 0 0}.sb-yvis .opt{font-size:14px;min-height:38px;padding:5px 11px}',
     '.sb-yvbtn{display:block;width:100%;box-sizing:border-box;text-align:start;border:1.5px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px;font-size:15px;font-weight:700;color:var(--text);cursor:pointer;font-family:inherit;min-height:42px}',
     '.sb-sdrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sb-sdheb{font-weight:700;color:#1b5e20}',
+    ':root{--sbs-a:#257de0;--sbs-b:#b6d5f8;--sbs-g:#a7adb4}@media (prefers-color-scheme: dark){:root{--sbs-a:#338ced;--sbs-b:#1757ac;--sbs-g:#5d646c}}',
     '.sb-ycard{background:var(--bg);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:5px;margin-bottom:6px}',
     '.sb-yline .k,.sb-ynotefull .k{color:var(--muted)}.sb-ynotefull{white-space:pre-wrap}.sb-ytel{margin-inline-start:10px;text-decoration:none}',
     '.sb-ybl{display:flex;flex-direction:column;gap:6px}',
