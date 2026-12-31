@@ -94,7 +94,8 @@
     if (e.first && parts[0]) p.push([e.first, parts[0]]); // שם פרטי; שם המשפחה – גיא משלים (אם אין לו שאלה בקישור)
     if (e.last && parts.length > 1) p.push([e.last, parts.slice(1).join(' ')]);
     if (e.phone && b.phone) p.push([e.phone, '0' + String(b.phone).replace(/^972/, '')]);
-    if (e.yesh && b.yid && yName(b.yid)) p.push([e.yesh, yName(b.yid)]);
+    var yn = b.yname || (b.yid ? yName(b.yid) : ''); // yname: ישיבה חדשה שעוד לא נשמרה
+    if (e.yesh && yn) p.push([e.yesh, yn]);
     if (e.rav && b.rav) p.push([e.rav, b.rav]);
     return F.url + '?' + p.map(function (x) { return (x[0] === 'usp' ? 'usp' : 'entry.' + x[0]) + '=' + encodeURIComponent(x[1]); }).join('&');
   }
@@ -1182,6 +1183,29 @@
       var acts = [h('button', { class: 'btn', type: 'button', 'data-sb-save': '1', text: 'שמירה', onclick: function (e) { go(e.currentTarget, false); } })];
       if (!b) acts.push(h('button', { class: 'btn secondary', type: 'button', 'data-sb-saveagain': '1', text: 'שמירה והוספת עוד', onclick: function (e) { go(e.currentTarget, true); } }));
       el.appendChild(h('div', { class: 'actions' }, acts));
+      // שמירה + טופס ההגעה מיד: הקישור נבנה מהשדות, והטופס נפתח בלחיצה עצמה (כך הטלפון לא חוסם אותו),
+      // והשמירה רצה ברקע. כשחוזרים – הכרטיס של הבחור פתוח, והתשובה מהטופס נקלטת.
+      if (!b && D().form && D().form.url) {
+        var sf = h('a', { class: 'btn secondary block sb-saveform', href: D().form.url, target: '_blank', rel: 'noopener', 'data-sb-saveform': '1', text: '📝 שמירה ומילוי טופס הגעה', onclick: function (e) {
+          var name = nm.value.trim();
+          if (!name) { e.preventDefault(); U.toast(ERR.no_name); nm.focus(); return; }
+          if (ph.value.trim() && !phoneOk(ph.value)) { e.preventDefault(); U.toast(ERR.bad_phone); ph.focus(); return; }
+          var y = yc.get(), pk = phoneKey(ph.value);
+          sf.href = formUrl({ name: name, phone: pk ? '972' + pk.slice(1) : '', yid: y.ynew ? '' : (y.yid || ''), yname: y.ynew || '', rav: rav.value.trim() });
+          B.formAt = Date.now();
+          save(req(false), sf, null, { raw: true, close: false }).then(function (r) {
+            if (!r) return;
+            if (r.ok === false) {
+              if (r.error === 'dup_phone') { U.replaceSheet(boySheet(r.dupId)); U.toast('הטלפון כבר קיים אצל ' + (r.dupName || '') + ' – הטופס יתעדכן אצלו'); return; }
+              U.toast(errText(r));
+              return;
+            }
+            if (r.made) U.replaceSheet(boySheet(r.made)); else U.closeSheet();
+            U.toast('נוסף: ' + name + ' ✓ – ממלאים את טופס ההגעה');
+          });
+        } });
+        el.appendChild(h('div', { class: 'actions' }, [sf]));
+      }
       if (!b) el.appendChild(h('p', { class: 'small', text: 'בלי טלפון? אפשר לשמור, והבחור יסומן "☎ חסר טלפון".' }));
     };
   }
