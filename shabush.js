@@ -95,7 +95,7 @@
     if (e.first && parts[0]) p.push([e.first, parts[0]]); // שם פרטי; שם המשפחה – גיא משלים (אם אין לו שאלה בקישור)
     if (e.last && parts.length > 1) p.push([e.last, parts.slice(1).join(' ')]);
     if (e.phone && b.phone) p.push([e.phone, '0' + String(b.phone).replace(/^972/, '')]);
-    var yn = b.yname || (b.yid ? yName(b.yid) : ''); // yname: ישיבה חדשה שעוד לא נשמרה
+    var yn = b.yname || bYesh(b); // yname: ישיבה חדשה שעוד לא נשמרה
     if (e.yesh && yn) p.push([e.yesh, yn]);
     if (e.rav && b.rav) p.push([e.rav, b.rav]);
     return F.url + '?' + p.map(function (x) { return (x[0] === 'usp' ? 'usp' : 'entry.' + x[0]) + '=' + encodeURIComponent(x[1]); }).join('&');
@@ -226,6 +226,8 @@
   }
   function isMgr() { return !!U.S.me && U.S.me.role === 'manager'; }
   function grpOf(b) { return b.kind === 'old' ? 'old' : 'main'; }
+  /** שם הישיבה של בחור: מרשימת הישיבות, ואצל מבוגר – מה שנכתב אצלו (ישיבה של מבוגר לא נכנסת לרשימה). */
+  function bYesh(b) { return (b.yid ? yName(b.yid) : '') || b.yt || ''; }
   function inGrp(b) { return B.f.grp === 'all' || grpOf(b) === 'main'; }
 
   /** בחירת ישיבה בהקלדה: מקלידים חלק מהשם, והרשימה שמתחת מצטמצמת. o.allowNew – אפשר לכתוב ישיבה שעוד לא ברשימה.
@@ -239,6 +241,7 @@
     var hint = h('div', { class: 'sb-yc-hint small' });
     var wrap = h('div', { class: 'sb-yc' }, [inp, list, hint]);
     function pool() { return (o.pool ? o.pool() : D().yeshivot).slice().sort(byName); }
+    function isOld() { return !!(o.isOld && o.isOld()); }
     function keep(e) { e.preventDefault(); } // הנגיעה ברשימה לא סוגרת את המקלדת לפני הבחירה
     function draw() {
       var k = yKey(inp.value), Y = pool();
@@ -252,13 +255,13 @@
           onmousedown: keep, onclick: function () { choose(y.id); } }, [y.name, o.count ? h('span', { class: 'sb-yc-n', text: o.count(y) }) : null]));
       });
       if (o.allowNew && k && !Y.some(function (y) { return yKey(y.name) === k; })) {
-        list.appendChild(h('button', { class: 'sb-yc-opt sb-yc-new', type: 'button', role: 'option', 'data-sb-yopt': '__new', onmousedown: keep, onclick: chooseNew }, '＋ ישיבה חדשה: ' + inp.value.trim()));
+        list.appendChild(h('button', { class: 'sb-yc-opt sb-yc-new', type: 'button', role: 'option', 'data-sb-yopt': '__new', onmousedown: keep, onclick: chooseNew }, (isOld() ? '✎ רק אצל הבחור: ' : '＋ ישיבה חדשה: ') + inp.value.trim()));
       }
       if (!list.children.length) list.appendChild(h('div', { class: 'small sb-yc-none', text: 'לא נמצאה ישיבה בשם הזה.' }));
     }
     function showHint() {
       var y = st.yid ? yesh(st.yid) : null;
-      hint.textContent = st.ynew ? '＋ ישיבה חדשה – תתווסף לרשימה בשמירה' : y && (y.shab || y.shabDate) ? '🗓 מתי יוצאים לשבוש: ' + shabText(y) : '';
+      hint.textContent = st.ynew ? (isOld() ? 'ישיבה של מבוגר – נשמרת רק אצל הבחור, ולא נכנסת לרשימת הישיבות' : '＋ ישיבה חדשה – תתווסף לרשימה בשמירה') : y && (y.shab || y.shabDate) ? '🗓 מתי יוצאים לשבוש: ' + shabText(y) : '';
       hint.className = 'sb-yc-hint small' + (st.ynew ? ' new' : '');
     }
     function open() { draw(); list.classList.remove('hidden'); }
@@ -302,7 +305,8 @@
     return {
       el: wrap, input: inp,
       get: function () { settle(); return st.yid ? { yid: st.yid } : st.ynew ? { ynew: st.ynew } : {}; },
-      set: function (id) { choose(id); }
+      set: function (id) { choose(id); },
+      refresh: function () { if (!list.classList.contains('hidden')) draw(); showHint(); }
     };
   }
   function cumHas(b, c) { return c === 'all' || (c === 'visited' && !!b.visit) || CUM_ST[c].indexOf(b.stage) >= 0; }
@@ -321,7 +325,7 @@
       if (f.star && !b.star) return false;
       if (f.nophone && b.phone) return false;
       if (q) {
-        var hay = (b.name + ' ' + yName(b.yid) + ' ' + b.town + ' ' + b.rav).toLowerCase();
+        var hay = (b.name + ' ' + bYesh(b) + ' ' + b.town + ' ' + b.rav).toLowerCase();
         var ph = String(b.phone || '').replace(/^972/, '0');
         if (hay.indexOf(q) < 0 && !(qd.length >= 3 && ph.indexOf(qd.replace(/^972/, '0')) >= 0)) return false;
       }
@@ -332,7 +336,7 @@
     var starFirst = !f.yid; // בסינון לפי ישיבה – כולם ברצף אחד (בקשת דוד, 31.12)
     list.sort(function (a, b) {
       if (starFirst && a.star !== b.star) return b.star - a.star; // ⭐ קודם
-      if (key === 'yeshiva') { var c = yName(a.yid).localeCompare(yName(b.yid), 'he'); return c || cmpName(a, b); }
+      if (key === 'yeshiva') { var c = bYesh(a).localeCompare(bYesh(b), 'he'); return c || cmpName(a, b); }
       if (key === 'name') return cmpName(a, b);
       if (key === 'new') return a.at < b.at ? 1 : a.at > b.at ? -1 : cmpName(a, b);
       if (key === 'noans') return (noAns(b.id) - noAns(a.id)) || cmpName(a, b);
@@ -499,7 +503,7 @@
     var lastY = null;
     list.forEach(function (b) {
       if (B.f.sort === 'yeshiva') {
-        var yn = yName(b.yid) || 'בלי ישיבה';
+        var yn = bYesh(b) || 'בלי ישיבה';
         if (yn !== lastY) { lastY = yn; el.appendChild(h('div', { class: 'sb-group', text: yn })); }
       }
       el.appendChild(row(b));
@@ -508,7 +512,7 @@
 
   function row(b) {
     var na = noAns(b.id), li = lastInfo(b.id);
-    var sub = [B.f.sort === 'yeshiva' ? '' : yName(b.yid), b.town].filter(function (x) { return x; }).join(' · ');
+    var sub = [B.f.sort === 'yeshiva' ? '' : bYesh(b), b.town].filter(function (x) { return x; }).join(' · ');
     var kids = [];
     if (B.selMode) kids.push(h('span', { class: 'sb-cb' + (B.sel[b.id] ? ' on' : '') + (b.phone ? '' : ' off'), 'data-sb-cb': b.id, text: B.sel[b.id] ? '☑' : '☐' }));
     kids.push(h('div', { class: 'grow' }, [
@@ -559,7 +563,7 @@
       var by = yesh(b.yid);
       el.appendChild(h('div', { class: 'sb-info' }, [
         by ? h('button', { class: 'sb-ylink', type: 'button', 'data-sb-ylink': by.id, onclick: function () { U.openSheet(yeshSheet(by.id)); } },
-          ['🏫 ' + by.name, by.shab || by.shabDate ? h('span', { class: 'small', text: ' · 🗓 שבוש: ' + shabText(by) }) : null]) : null,
+          ['🏫 ' + by.name, by.shab || by.shabDate ? h('span', { class: 'small', text: ' · 🗓 שבוש: ' + shabText(by) }) : null]) : b.yt ? h('div', { 'data-sb-yt': '1', text: '🏫 ' + b.yt }) : null,
         h('div', { class: 'small', text: info.join(' · ') || (by ? '' : 'אין עוד פרטים.') }),
         h('div', { class: 'meta' }, [stageChip(b), b.stage === 'scheduled' && b.sched ? h('span', { text: '📅 ' + heb(b.sched) }) : null])
       ]));
@@ -903,9 +907,9 @@
         } })
       ]));
       // ישיבה: מקלידים ובוחרים, או כותבים ישיבה חדשה
-      var yc = yCombo({ cur: B.f.yid || '', attr: 'data-sb-lyc', allowNew: true });
+      var yc = yCombo({ cur: B.f.yid || '', attr: 'data-sb-lyc', allowNew: true, isOld: function () { return st.kind === 'old'; } });
       el.appendChild(field('ישיבה', yc.el));
-      el.appendChild(field('סוג', chipsPick(KINDS, st.kind, function (v) { st.kind = v; }, 'data-sb-lkind')));
+      el.appendChild(field('סוג', chipsPick(KINDS, st.kind, function (v) { st.kind = v; yc.refresh(); }, 'data-sb-lkind')));
       el.appendChild(field('מאיפה הגיעו למאגר', chipsPick(SOURCES, st.src, function (v) { st.src = v; }, 'data-sb-lsrc')));
       var rav = h('input', { type: 'text', placeholder: 'שם הר"מ – לכל הרשימה (לא חובה)', 'data-sb-lrav': '1', autocomplete: 'off' });
       el.appendChild(field('ר"מ של כל הרשימה', rav));
@@ -1136,8 +1140,9 @@
       el.appendChild(field('שם', nm));
       el.appendChild(field('טלפון', ph));
       // ישיבה: מקלידים ובוחרים מהרשימה, או כותבים ישיבה חדשה
-      var yc = yCombo({ cur: st.yid, attr: 'data-sb-yc', allowNew: true });
-      if (!st.yid && p.ynew) { yc.input.value = p.ynew; yc.get(); }
+      var yc = yCombo({ cur: st.yid, attr: 'data-sb-yc', allowNew: true, isOld: function () { return st.kind === 'old'; } });
+      var yPre = st.yid ? '' : p.ynew || (b && b.yt) || '';
+      if (yPre) { yc.input.value = yPre; yc.get(); }
       el.appendChild(field('ישיבה', yc.el));
       var town = h('input', { type: 'text', value: b ? b.town : (p.town || ''), placeholder: 'יישוב', 'data-keep': 'sbtown' });
       var rav = h('input', { type: 'text', value: b ? b.rav : (p.rav || ''), placeholder: 'שם הר"מ', 'data-keep': 'sbrav' });
@@ -1147,7 +1152,7 @@
       var shiur = h('input', { type: 'text', value: b ? b.shiur : '', placeholder: 'למשל: ב\'', 'data-keep': 'sbshiur' });
       oldBox.appendChild(field('באיזה שיעור', shiur));
       oldBox.appendChild(field('צבא', chipsPick([['before', 'לפני צבא'], ['after', 'אחרי צבא']], st.army, function (v) { st.army = v; }, 'data-sb-army')));
-      el.appendChild(field('סוג', chipsPick(KINDS, st.kind, function (v) { st.kind = v; oldBox.classList.toggle('hidden', v !== 'old'); }, 'data-sb-kind')));
+      el.appendChild(field('סוג', chipsPick(KINDS, st.kind, function (v) { st.kind = v; oldBox.classList.toggle('hidden', v !== 'old'); yc.refresh(); }, 'data-sb-kind')));
       el.appendChild(oldBox);
       el.appendChild(field('מאיפה הגיע למאגר', chipsPick(SOURCES, st.src, function (v) { st.src = v; }, 'data-sb-src')));
       var note = null, starCb = null;
@@ -1282,7 +1287,7 @@
       var b = boy(R.ids[R.i]);
       U.sheetHead(el, (R.i + 1) + ' מתוך ' + R.ids.length);
       el.appendChild(h('div', { class: 'sb-run-name', text: b.name }));
-      el.appendChild(h('div', { class: 'small', text: [yName(b.yid), U.prettyPhone(b.phone)].filter(function (x) { return x; }).join(' · ') }));
+      el.appendChild(h('div', { class: 'small', text: [bYesh(b), U.prettyPhone(b.phone)].filter(function (x) { return x; }).join(' · ') }));
       var text = fill(R.tpl.text, b);
       el.appendChild(h('div', { class: 'sb-run-text', text: text }));
       el.appendChild(h('div', { class: 'actions' }, [
@@ -1706,7 +1711,7 @@
       var show = print ? [] : open[g.k] ? g.list : g.list.slice(0, 6);
       return '<div class="sbs-sg" data-sbs-stuck="' + g.k + '"><div class="sbs-sh"><b>' + esc(g.name) + '</b><span class="sbs-cnt">' + g.list.length + '</span></div>' +
         show.map(function (x) {
-          var b = x.b, yn = b.yid ? yName(b.yid) : '';
+          var b = x.b, yn = bYesh(b);
           return '<button type="button" class="sbs-boy" data-sbs-boy="' + esc(b.id) + '"><span class="grow">' + (b.star ? '⭐ ' : '') + esc(b.name) + (yn ? ' <small>· ' + esc(yn) + '</small>' : '') + '</span><small>' +
             (g.k === 'sched' ? 'השבוש נקבע ל' + esc(hebShort(b.sched)) : x.ago === 1 ? 'לפני יום' : 'לפני ' + x.ago + ' ימים') + '</small></button>';
         }).join('') + (g.list.length > show.length && !print ? '<button type="button" class="sbs-more" data-sbs-more="' + g.k + '">הצגת כל ' + g.list.length + '</button>' : '') + '</div>';
